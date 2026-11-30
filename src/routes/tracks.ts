@@ -1,3 +1,4 @@
+import { isReservedExampleEmail } from "../lib/emailSafety";
 import { Router } from "express";
 import { prisma } from "../db";
 import { getTrackAudioFeatures, getTrackMeta } from "../spotify";
@@ -74,12 +75,23 @@ function buildPitchContent(input: {
 function resolveRecipient(input: {
   curatorEmail?: string | null;
 }) {
+  const curatorEmail = String(input.curatorEmail || "").trim();
   const emailFrom = process.env.EMAIL_FROM || "";
-  const resendTestTo = process.env.RESEND_TEST_TO || "kingstaka0@gmail.com";
-  const isResendTestMode = emailFrom.includes("onboarding@resend.dev");
+  const resendTestTo = String(process.env.RESEND_TEST_TO || "").trim();
 
-  if (isResendTestMode) return resendTestTo;
-  return input.curatorEmail || null;
+  if (!curatorEmail || isReservedExampleEmail(curatorEmail)) {
+    return null;
+  }
+
+  if (resendTestTo) {
+    return isReservedExampleEmail(resendTestTo) ? null : resendTestTo;
+  }
+
+  if (emailFrom.includes("onboarding@resend.dev")) {
+    return null;
+  }
+
+  return curatorEmail;
 }
 
 function getArtistId(res: any): string {

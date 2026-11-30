@@ -1,3 +1,4 @@
+import { isReservedExampleEmail } from "./lib/emailSafety";
 import { Resend } from "resend";
 
 console.log("RESEND CONFIGURED:", !!process.env.RESEND_API_KEY);
@@ -12,6 +13,19 @@ export async function sendEmail(input: {
 }) {
   if (!process.env.RESEND_API_KEY) {
     throw new Error("Missing RESEND_API_KEY");
+  }
+
+  if (
+    process.env.RENDER !== "true" ||
+    process.env.NODE_ENV !== "production" ||
+    !(process.env.CLERK_SECRET_KEY || "").startsWith("sk_live_")
+  ) {
+    throw new Error("EMAIL_GUARD: Email delivery disabled in development.");
+  }
+  if (isReservedExampleEmail(input.to)) {
+    throw new Error(
+      "RESERVED_EMAIL_ADDRESS: Email delivery blocked."
+    );
   }
 
   const result = await resend.emails.send({

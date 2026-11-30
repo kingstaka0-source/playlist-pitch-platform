@@ -1,3 +1,4 @@
+import { isReservedExampleEmail } from "../lib/emailSafety";
 
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
@@ -20,6 +21,25 @@ export type ReserveOutreachResult =
 export async function reserveOutreach(
     input: ReserveOutreachInput
 ): Promise<ReserveOutreachResult> {
+
+    if (
+        process.env.RENDER !== "true" ||
+        process.env.NODE_ENV !== "production" ||
+        !(process.env.CLERK_SECRET_KEY || "").startsWith("sk_live_")
+    ) {
+        throw new Error(
+            "EMAIL_GUARD: Email delivery disabled in development."
+        );
+    }
+    if (
+        isReservedExampleEmail(input.recipientEmail) ||
+        isReservedExampleEmail(input.identityEmail)
+    ) {
+        throw new Error(
+            "RESERVED_EMAIL_ADDRESS: Outreach blocked for reserved email address."
+        );
+    }
+
     const normalizedEmail = (
         input.identityEmail || input.recipientEmail
     ).trim().toLowerCase();

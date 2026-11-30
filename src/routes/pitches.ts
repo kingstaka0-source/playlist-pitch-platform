@@ -1,3 +1,4 @@
+import { isReservedExampleEmail } from "../lib/emailSafety";
 import { Router, type Response } from "express";
 import { Resend } from "resend";
 import { prisma } from "../db";
@@ -75,15 +76,7 @@ function resolveRecipient(curatorEmail?: string | null) {
   return curatorEmail;
 }
 
-function isReservedExampleEmail(email: string) {
-  const normalized = email.toLowerCase().trim();
 
-  return (
-    normalized.endsWith("@example.com") ||
-    normalized.endsWith("@example.org") ||
-    normalized.endsWith("@example.net")
-  );
-}
 
 async function getUsageOr404(artistId: string) {
   return getArtistUsage(artistId);
@@ -648,6 +641,13 @@ ${openPixelUrl}
     let updated;
 
     try {
+      if (
+        process.env.RENDER !== "true" ||
+        process.env.NODE_ENV !== "production" ||
+        !(process.env.CLERK_SECRET_KEY || "").startsWith("sk_live_")
+      ) {
+        throw new Error("EMAIL_GUARD: Email delivery disabled in development.");
+      }
       const emailResult = await resend.emails.send({
         from,
         to,
@@ -737,12 +737,14 @@ router.post("/launch-campaign", async (req, res) => {
         ? req.body.trackId.trim()
         : "";
 
-    const matchIds = Array.isArray(req.body?.matchIds)
+    const selectedMatchIds = Array.isArray(req.body?.matchIds)
       ? req.body.matchIds
         .filter((id: unknown): id is string => typeof id === "string")
         .map((id: string) => id.trim())
         .filter(Boolean)
       : [];
+
+    const matchIds = [...new Set<string>(selectedMatchIds)];
 
     if (!artistId) {
       return res.status(401).json({
@@ -801,12 +803,27 @@ router.post("/launch-campaign", async (req, res) => {
       });
     }
 
+    const ownedTrack = await prisma.track.findFirst({
+      where: {
+        id: trackId,
+        artistId,
+      },
+      select: { id: true },
+    });
+
+    if (!ownedTrack) {
+      return res.status(404).json({
+        error: "TRACK_NOT_FOUND",
+      });
+    }
+
     const matches = await prisma.match.findMany({
       where: {
         id: {
           in: matchIds,
         },
         trackId,
+        isActive: true,
         track: {
           artistId,
         },
@@ -919,7 +936,7 @@ router.post("/launch-campaign", async (req, res) => {
           continue;
         }
 
-        if (isReservedExampleEmail(to)) {
+        if (isReservedExampleEmail(to) || isReservedExampleEmail(curator?.email)) {
           skippedFakeEmail++;
 
           await prisma.campaignEvent.create({
@@ -942,7 +959,7 @@ router.post("/launch-campaign", async (req, res) => {
           continue;
         }
 
-        if (isReservedExampleEmail(to)) {
+        if (isReservedExampleEmail(to) || isReservedExampleEmail(curator?.email)) {
           skippedFakeEmail++;
 
           console.log("SKIPPED_RESERVED_EMAIL", {
@@ -1112,6 +1129,13 @@ ${trackedSpotifyUrl
         let outreachMarkedSent = false;
 
         try {
+          if (
+            process.env.RENDER !== "true" ||
+            process.env.NODE_ENV !== "production" ||
+            !(process.env.CLERK_SECRET_KEY || "").startsWith("sk_live_")
+          ) {
+            throw new Error("EMAIL_GUARD: Email delivery disabled in development.");
+          }
           const emailResult = await resend.emails.send({
             from,
             to,
@@ -1227,6 +1251,17 @@ ${trackedSpotifyUrl
         )
         : 0;
 
+    const campaignStatus =
+      matches.length === 0
+        ? "NO_ELIGIBLE_PLAYLISTS"
+        : sent === 0 && failed > 0
+          ? "FAILED"
+          : sent === 0
+            ? "NO_EMAILS_SENT"
+            : sent < matchIds.length || failed > 0
+              ? "PARTIAL"
+              : "COMPLETED";
+
     await prisma.campaignHistory.update({
       where: {
         id: campaignHistory.id,
@@ -1242,7 +1277,7 @@ ${trackedSpotifyUrl
 
         successRate,
 
-        status: "COMPLETED",
+        status: campaignStatus,
       },
     });
 
@@ -1259,6 +1294,7 @@ ${trackedSpotifyUrl
 
       selected: matchIds.length,
       eligibleMatches: matches.length,
+      campaignStatus,
 
       generated,
       sent,
@@ -1381,7 +1417,7 @@ router.post("/send-all", async (req, res) => {
         continue;
       }
 
-      if (isReservedExampleEmail(to)) {
+      if (isReservedExampleEmail(to) || isReservedExampleEmail(curator?.email)) {
 
 
         console.log("SKIPPED_RESERVED_EMAIL", {
@@ -1475,6 +1511,13 @@ ${openPixelUrl}
         }
 
         try {
+          if (
+            process.env.RENDER !== "true" ||
+            process.env.NODE_ENV !== "production" ||
+            !(process.env.CLERK_SECRET_KEY || "").startsWith("sk_live_")
+          ) {
+            throw new Error("EMAIL_GUARD: Email delivery disabled in development.");
+          }
           const emailResult = await resend.emails.send({
             from,
             to,
