@@ -352,10 +352,27 @@ dashboard.get("/dashboard/overview", async (_req, res) => {
       },
     });
 
+    const [totalTracks, totalActiveMatches, allTrackIds] =
+      await Promise.all([
+        prisma.track.count({
+          where: { artistId },
+        }),
+        prisma.match.count({
+          where: {
+            isActive: true,
+            track: { artistId },
+          },
+        }),
+        prisma.track.findMany({
+          where: { artistId },
+          select: { id: true },
+        }),
+      ]);
+
     const rawTotalCampaigns = await prisma.campaignHistory.count({
       where: {
         trackId: {
-          in: tracks.map((t) => t.id),
+          in: allTrackIds.map((t) => t.id),
         },
       },
     });
@@ -611,6 +628,8 @@ dashboard.get("/dashboard/overview", async (_req, res) => {
       },
 
       tracks: tracksWithMatches,
+      totalTracks,
+      totalActiveMatches,
     });
   } catch (err: any) {
     console.error("DASHBOARD OVERVIEW ERROR", err?.message ?? err);
