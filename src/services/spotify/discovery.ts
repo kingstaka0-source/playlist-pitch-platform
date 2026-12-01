@@ -102,7 +102,20 @@ export async function saveDiscoveredArtist(
       spotifyArtist.genres ?? [],
   };
 
-  await prisma.artist.update({
+  const existingOwner = await prisma.artist.findFirst({
+    where: {
+      spotifyArtistId: result.id,
+      NOT: { id: artistId },
+    },
+    select: { id: true },
+  });
+
+  if (existingOwner) {
+    throw new Error("SPOTIFY_ARTIST_ALREADY_LINKED");
+  }
+
+  try {
+    await prisma.artist.update({
     where: {
       id: artistId,
     },
@@ -115,6 +128,19 @@ export async function saveDiscoveredArtist(
       spotifyArtistVerifiedAt: new Date(),
     },
   });
+
+  } catch (error: unknown) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "P2002"
+    ) {
+      throw new Error("SPOTIFY_ARTIST_ALREADY_LINKED");
+    }
+
+    throw error;
+  }
 
   return result;
 }
@@ -174,6 +200,13 @@ export async function discoverSpotifyArtist(
         existingArtistResponse.data
       );
     } catch (error: unknown) {
+      if (
+        error instanceof Error &&
+        error.message === "SPOTIFY_ARTIST_ALREADY_LINKED"
+      ) {
+        throw error;
+      }
+
       const axiosError = axios.isAxiosError(error)
         ? error
         : null;

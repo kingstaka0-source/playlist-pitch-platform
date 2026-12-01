@@ -452,6 +452,14 @@ spotifyAuth.post("/auth/spotify/select-artist", async (req, res) => {
       nextStep: "LOAD_RELEASES",
     });
   } catch (error: any) {
+    if (error?.message === "SPOTIFY_ARTIST_ALREADY_LINKED") {
+      return res.status(409).json({
+        success: false,
+        error: "SPOTIFY_ARTIST_ALREADY_LINKED",
+        message: "This Spotify artist is already linked to another TuneReach account. Contact support if you need help.",
+      });
+    }
+
     console.error(
       "SPOTIFY ARTIST SELECTION ERROR",
       error?.response?.data ??
@@ -497,6 +505,14 @@ spotifyAuth.get("/auth/spotify/discovery", async (req, res) => {
       nextStep: "LOAD_RELEASES",
     });
   } catch (error: any) {
+    if (error?.message === "SPOTIFY_ARTIST_ALREADY_LINKED") {
+      return res.status(409).json({
+        success: false,
+        error: "SPOTIFY_ARTIST_ALREADY_LINKED",
+        message: "This Spotify artist is already linked to another TuneReach account. Contact support if you need help.",
+      });
+    }
+
     console.error(
       "SPOTIFY ARTIST DISCOVERY ERROR",
       error?.response?.data ??
