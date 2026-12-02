@@ -4,7 +4,10 @@ import { computeMatches } from "../matching";
 
 export const matches = Router();
 
-function safeCuratorWebsiteUrl(value: string | null | undefined): string | null {
+function safeCuratorExternalUrl(
+  value: string | null | undefined,
+  instagramOnly = false,
+): string | null {
   const raw = String(value || "").trim();
 
   if (!raw) return null;
@@ -12,9 +15,46 @@ function safeCuratorWebsiteUrl(value: string | null | undefined): string | null 
   try {
     const url = new URL(raw);
 
-    if (url.protocol !== "http:" && url.protocol !== "https:") {
+    if (url.protocol !== "https:" && url.protocol !== "http:") {
       return null;
     }
+
+    if (url.username || url.password || url.port) {
+      return null;
+    }
+
+    const host = url.hostname.toLowerCase().replace(/\.$/, "");
+
+    if (
+      !host.includes(".") ||
+      host.startsWith("[") ||
+      /^[0-9.]+$/.test(host) ||
+      /(^|\.)(localhost|local|internal|invalid|test|example)$/.test(host)
+    ) {
+      return null;
+    }
+
+    if (
+      instagramOnly &&
+      host !== "instagram.com" &&
+      host !== "www.instagram.com"
+    ) {
+      return null;
+    }
+
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+function safeCuratorWebsiteUrl(value: string | null | undefined): string | null {
+  const raw = safeCuratorExternalUrl(value);
+
+  if (!raw) return null;
+
+  try {
+    const url = new URL(raw);
 
     const host = url.hostname.toLowerCase().replace(/^www\./, "");
 
@@ -253,9 +293,9 @@ const ranked = list
                     consent: curator.consent,
                     languages: curator.languages,
                     contactConfidence: curator.contactConfidence,
-                    submissionUrl: curator.submissionUrl,
+                    submissionUrl: safeCuratorExternalUrl(curator.submissionUrl),
                     websiteUrl: safeCuratorWebsiteUrl(curator.websiteUrl),
-                    instagramUrl: curator.instagramUrl,
+                    instagramUrl: safeCuratorExternalUrl(curator.instagramUrl, true),
                     canEmail,
                     canSubmit,
                   }
