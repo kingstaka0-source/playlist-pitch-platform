@@ -14,7 +14,7 @@ curators.post("/curators", requireAdmin, async (req, res) => {
       email,
       contactMethod,
       languages = ["en"],
-      consent = true,
+      consent = false,
     } = req.body ?? {};
 
     if (!name || !contactMethod) {
@@ -35,7 +35,7 @@ curators.post("/curators", requireAdmin, async (req, res) => {
         email: email ? String(email).trim().toLowerCase() : null,
         contactMethod,
         languages: Array.isArray(languages) ? languages : ["en"],
-        consent: !!consent,
+        consent: consent === true,
       },
     });
 

@@ -23,6 +23,7 @@ type CuratorLike = {
   email?: string | null;
   contactMethod?: string | null;
   consent?: boolean | null;
+  contactConfidence?: number | null;
 };
 
 type LaunchCampaignRequestBody = {
@@ -39,7 +40,8 @@ function canEmailCurator(curator: CuratorLike | null | undefined) {
   return (
     !!curator?.email &&
     curator.contactMethod === "EMAIL" &&
-    curator.consent === true
+    curator.consent === true &&
+    (curator.contactConfidence ?? 0) >= 60
   );
 }
 
@@ -716,6 +718,17 @@ ${openPixelUrl}
       pitch: updated,
     });
   } catch (error: any) {
+    if (
+      error?.message === "OUTREACH_CURATOR_NOT_ELIGIBLE" ||
+      error?.message === "OUTREACH_CURATOR_REQUIRED" ||
+      error?.message === "OUTREACH_RECIPIENT_MISMATCH"
+    ) {
+      return res.status(400).json({
+        error: "CURATOR_NOT_SENDABLE",
+        message: "This curator is not eligible for email outreach.",
+      });
+    }
+
     console.error("SEND_PITCH_EMAIL_ERROR", error?.message ?? error);
     return res.status(500).json({
       error: "SEND_PITCH_EMAIL_FAILED",

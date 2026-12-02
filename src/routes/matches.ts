@@ -195,7 +195,8 @@ const ranked = list
       const canEmail =
         !!curator?.email &&
         curator.contactMethod === "EMAIL" &&
-        curator.consent === true;
+        curator.consent === true &&
+        (curator.contactConfidence ?? 0) >= 60;
 
       const verifiedClaim = m.playlist?.claims?.find(
         (claim) =>

@@ -69,6 +69,44 @@ export async function reserveOutreach(
     try {
         return await prisma.$transaction(
             async (tx) => {
+                if (!input.curatorId) {
+                    throw new Error("OUTREACH_CURATOR_REQUIRED");
+                }
+
+                const curator = await tx.curator.findUnique({
+                    where: { id: input.curatorId },
+                    select: {
+                        email: true,
+                        consent: true,
+                        contactMethod: true,
+                        contactConfidence: true,
+                    },
+                });
+
+                if (
+                    !curator ||
+                    curator.consent !== true ||
+                    curator.contactMethod !== "EMAIL" ||
+                    curator.contactConfidence < 60 ||
+                    !curator.email ||
+                    curator.email.trim().toLowerCase() !== normalizedEmail ||
+                    isReservedExampleEmail(curator.email)
+                ) {
+                    throw new Error("OUTREACH_CURATOR_NOT_ELIGIBLE");
+                }
+
+                const testRecipient = String(
+                    process.env.RESEND_TEST_TO || ""
+                ).trim().toLowerCase();
+
+                const expectedRecipient = testRecipient || normalizedEmail;
+
+                if (
+                    input.recipientEmail.trim().toLowerCase() !== expectedRecipient
+                ) {
+                    throw new Error("OUTREACH_RECIPIENT_MISMATCH");
+                }
+
                 const delivery = await tx.outreachDelivery.create({
                     data: {
                         artistId: input.artistId,
