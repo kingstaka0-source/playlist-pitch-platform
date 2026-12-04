@@ -460,3 +460,68 @@ model OutreachIdentity {
   @@unique([trackId, identityType, identityValue], name: "outreach_identity_unique")
   @@index([deliveryId])
 }
+
+model AgentLead {
+  id                    String   @id @default(cuid())
+  leadType              String
+  name                  String
+  sourceType            String
+  sourceUrl             String?
+  identityKey           String   @unique
+  status                String   @default("PENDING_REVIEW")
+  priority              String   @default("MEDIUM")
+  identityVerified      Boolean  @default(false)
+  contactVerified       Boolean  @default(false)
+  consentVerified       Boolean  @default(false)
+  outreachAllowed       Boolean  @default(false)
+  evidence              Json?
+  notes                 String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  lastReviewedAt        DateTime?
+  tasks                 AgentTask[]
+
+  @@index([leadType, status])
+  @@index([priority, status])
+}
+
+model AgentTask {
+  id          String     @id @default(cuid())
+  agent       String
+  taskType    String
+  title       String
+  status      String     @default("PENDING")
+  priority    String     @default("MEDIUM")
+  leadId      String?
+  lead        AgentLead? @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  attempts    Int        @default(0)
+  runAt       DateTime   @default(now())
+  startedAt   DateTime?
+  completedAt DateTime?
+  lastError   String?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@index([agent, status, runAt])
+  @@index([leadId])
+}
+
+model AgentRun {
+  id                String   @id @default(cuid())
+  agent             String
+  status            String   @default("RUNNING")
+  mode              String   @default("PREVIEW_ONLY")
+  apiRequests       Int      @default(0)
+  candidatesFound   Int      @default(0)
+  candidatesVerified Int     @default(0)
+  databaseWrites    Int      @default(0)
+  emailsSent        Int      @default(0)
+  estimatedCostUsd  Decimal  @default(0) @db.Decimal(12, 6)
+  report            Json?
+  error             String?
+  startedAt         DateTime @default(now())
+  completedAt       DateTime?
+
+  @@index([agent, startedAt])
+  @@index([status, startedAt])
+}

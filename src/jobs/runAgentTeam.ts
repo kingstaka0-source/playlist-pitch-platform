@@ -1,0 +1,90 @@
+import { assertSafeAgentDatabase } from "../services/agents/agentDatabaseGuard";
+import { createAgentTaskScheduler } from "../services/agents/agentTaskScheduler";
+import { createAgentTaskProcessor } from "../services/agents/agentTaskProcessor";
+import "dotenv/config";
+import { PrismaClient } from "@prisma/client";
+import { createAgentMemory } from "../services/agents/agentMemory";
+import { createManagerAgent } from "../services/agents/managerAgent";
+
+assertSafeAgentDatabase();
+
+const prisma = new PrismaClient();
+
+async function main() {
+    const memory = createAgentMemory(prisma);
+    const manager = createManagerAgent(prisma);
+
+    const run = await memory.startRun("MANAGER_AGENT");
+
+    try {
+        const scheduler = createAgentTaskScheduler(prisma);
+        const scheduleReport = await scheduler.scheduleTasks();
+
+        console.log(
+            "AGENT SCHEDULE REPORT",
+            JSON.stringify(scheduleReport)
+        );
+
+        const processor = createAgentTaskProcessor(prisma);
+        const taskReport = await processor.processPendingTasks(20);
+        console.log("AGENT TASK REPORT", JSON.stringify(taskReport));
+
+        const plan = await manager.prepareDailyPlan();
+
+        if (
+            plan.apiRequests !== 0 ||
+            plan.databaseWrites !== 0 ||
+            plan.emailsSent !== 0 ||
+            plan.recommendations.some(
+                item => item.outreachAllowed !== false
+            )
+        ) {
+            throw new Error("AGENT_SAFETY_CHECK_FAILED");
+        }
+
+        await prisma.agentRun.update({
+            where: { id: run.id },
+            data: {
+                status: "COMPLETED",
+                report: JSON.parse(JSON.stringify({ ...plan, scheduleReport, taskReport })),
+                completedAt: new Date(),
+                apiRequests: 0,
+                candidatesFound: 0,
+                candidatesVerified: 0,
+                databaseWrites: 2 + scheduleReport.created + scheduleReport.recovered + taskReport.claimed * 2,
+                emailsSent: 0,
+                estimatedCostUsd: 0
+            }
+        });
+
+        console.log("TUNEREACH AGENT TEAM REPORT");
+        console.log(JSON.stringify(plan, null, 2));
+        console.log("Run ID:", run.id);
+        console.log("Run registration writes: 2");
+        console.log("Lead changes: 0");
+        console.log("Task writes:", scheduleReport.created + scheduleReport.recovered + taskReport.claimed * 2);
+        console.log("API requests: 0");
+        console.log("Emails sent: 0");
+        console.log("Estimated cost: $0.00");
+        console.log("AGENT TEAM RUN COMPLETED");
+
+    } catch (error) {
+        await prisma.agentRun.update({
+            where: { id: run.id },
+            data: {
+                status: "FAILED",
+                error: "AGENT_TEAM_RUN_FAILED",
+                completedAt: new Date()
+            }
+        });
+
+        throw error;
+    }
+}
+
+main()
+    .catch(error => {
+        console.error(error);
+        process.exitCode = 1;
+    })
+    .finally(() => prisma.$disconnect());

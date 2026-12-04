@@ -1,0 +1,40 @@
+﻿import type { PrismaClient } from "@prisma/client";
+
+export function createSalesManager(prisma: PrismaClient) {
+
+    async function reviewLead(leadId: string) {
+        const lead = await prisma.agentLead.findUnique({
+            where: { id: leadId }
+        });
+
+        if (!lead) {
+            throw new Error("AGENT_LEAD_NOT_FOUND");
+        }
+
+        let nextAction = "MANUAL_REVIEW";
+
+        if (!lead.identityVerified) {
+            nextAction = "VERIFY_IDENTITY";
+        } else if (!lead.contactVerified) {
+            nextAction = "VERIFY_CONTACT";
+        } else if (!lead.consentVerified) {
+            nextAction = "REVIEW_PERMISSION";
+        } else {
+            nextAction = "PREPARE_MANUAL_APPROVAL";
+        }
+
+        return {
+            leadId: lead.id,
+            name: lead.name,
+            leadType: lead.leadType,
+            priority: lead.priority,
+            nextAction,
+            outreachAllowed: false,
+            emailsSent: 0
+        };
+    }
+
+    return {
+        reviewLead
+    };
+}
