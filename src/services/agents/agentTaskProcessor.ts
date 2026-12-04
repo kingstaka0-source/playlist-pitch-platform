@@ -1,5 +1,6 @@
 import type { PrismaClient, AgentTask } from "@prisma/client";
 import { createSalesManager } from "./salesManager";
+import { createCommercialRelationships } from "./commercialRelationships";
 
 const allowedAgents = new Set([
     "LEAD_RESEARCHER",
@@ -15,13 +16,15 @@ const reviewTasks = new Set([
     "REVIEW_PERMISSION",
     "PREPARE_MANUAL_APPROVAL",
     "REVIEW_ARTIST_CANDIDATE",
-    "REVIEW_LEAD"
+    "REVIEW_LEAD",
+    "REVIEW_COMMERCIAL_FOLLOW_UP"
 ]);
 
 export function createAgentTaskProcessor(
     prisma: PrismaClient
 ) {
     const sales = createSalesManager(prisma);
+    const commercial = createCommercialRelationships(prisma);
 
     async function processPendingTasks(limit = 20) {
 
@@ -103,6 +106,40 @@ export function createAgentTaskProcessor(
 
                 if (!task.leadId) {
                     throw new Error("AGENT_TASK_LEAD_REQUIRED");
+                }
+
+                if (task.taskType === "REVIEW_COMMERCIAL_FOLLOW_UP") {
+                    const lead = await prisma.agentLead.findUnique({
+                        where: { id: task.leadId }
+                    });
+
+                    if (!lead) {
+                        throw new Error("AGENT_LEAD_NOT_FOUND");
+                    }
+
+                    if (lead.status === "CONTACTED") {
+                        await commercial.recordAction({
+                            leadId: lead.id,
+                            action: "FOLLOW_UP_DUE",
+                            note: "Scheduled follow-up requires manual review."
+                        });
+                    } else if (lead.status !== "FOLLOW_UP_DUE") {
+                        const cancelled = await prisma.agentTask.updateMany({
+                            where: {
+                                id: task.id,
+                                status: "RUNNING",
+                                attempts: task.attempts + 1
+                            },
+                            data: {
+                                status: "CANCELLED",
+                                completedAt: new Date(),
+                                lastError: "FOLLOW_UP_NO_LONGER_REQUIRED"
+                            }
+                        });
+
+                        report.skipped++;
+                        continue;
+                    }
                 }
 
                 const review = await sales.reviewLead(

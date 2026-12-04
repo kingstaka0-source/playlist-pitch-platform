@@ -1,4 +1,4 @@
-﻿import { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import { createManagerAgent } from "./managerAgent";
 
 export function createAgentTaskScheduler(
@@ -55,8 +55,7 @@ export function createAgentTaskScheduler(
                             in: [
                                 "PENDING",
                                 "RUNNING",
-                                "WAITING_REVIEW",
-                                "COMPLETED"
+                                "WAITING_REVIEW"
                             ]
                         }
                     },

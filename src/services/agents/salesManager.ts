@@ -1,4 +1,4 @@
-﻿import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
 
 export function createSalesManager(prisma: PrismaClient) {
 
@@ -13,7 +13,18 @@ export function createSalesManager(prisma: PrismaClient) {
 
         let nextAction = "MANUAL_REVIEW";
 
-        if (!lead.identityVerified) {
+        if (lead.status === "CONTACTED") {
+            nextAction = "WAIT_FOR_REPLY";
+        } else if (lead.status === "FOLLOW_UP_DUE") {
+            nextAction = "REVIEW_COMMERCIAL_FOLLOW_UP";
+        } else if (lead.status === "REPLIED") {
+            nextAction = "REVIEW_COMMERCIAL_REPLY";
+        } else if (
+            ["CONVERTED", "NOT_INTERESTED", "DO_NOT_CONTACT"]
+                .includes(lead.status)
+        ) {
+            nextAction = "NO_ACTION";
+        } else if (!lead.identityVerified) {
             nextAction = "VERIFY_IDENTITY";
         } else if (!lead.contactVerified) {
             nextAction = "VERIFY_CONTACT";
