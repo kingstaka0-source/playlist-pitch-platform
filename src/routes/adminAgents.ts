@@ -1,0 +1,416 @@
+import { Router, Request, Response } from "express";
+import { prisma } from "../db";
+import { requireAdmin } from "../auth/requireAdmin";
+import { assertSafeAgentDatabase } from "../services/agents/agentDatabaseGuard";
+import { createAgentMemory } from "../services/agents/agentMemory";
+import { createCommercialRelationships } from "../services/agents/commercialRelationships";
+import { createSalesManager } from "../services/agents/salesManager";
+
+const router = Router();
+
+const memory = createAgentMemory(prisma);
+const commercial = createCommercialRelationships(prisma);
+const sales = createSalesManager(prisma);
+
+router.use(requireAdmin);
+
+router.use((_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store");
+    next();
+});
+
+router.get("/access", (_req, res) => {
+    return res.json({
+        ok: true,
+        role: "admin"
+    });
+});
+
+router.use("/agents", (_req, res, next) => {
+    try {
+        assertSafeAgentDatabase();
+        next();
+    } catch {
+        return res.status(503).json({
+            error: "AGENT_ACCESS_DISABLED"
+        });
+    }
+});
+
+function handleError(res: Response, error: unknown) {
+    const message = error instanceof Error
+        ? error.message
+        : "UNKNOWN_ERROR";
+
+    const knownErrors: Record<string, number> = {
+        AGENT_LEAD_NOT_FOUND: 404,
+        INVALID_AGENT_LEAD: 400,
+        INVALID_LEAD_TYPE: 400,
+        INVALID_SOURCE_URL: 400,
+        AGENT_SOURCE_NOT_ALLOWED: 400,
+        INVALID_COMMERCIAL_NOTE: 400,
+        INVALID_COMMERCIAL_DATE: 400,
+        INVALID_COMMERCIAL_TRANSITION: 409,
+        FOLLOW_UP_NOT_DUE: 409
+    };
+
+    if (knownErrors[message]) {
+        return res.status(knownErrors[message]).json({
+            error: message
+        });
+    }
+
+    console.error("ADMIN_AGENTS_ERROR", message);
+
+    return res.status(500).json({
+        error: "ADMIN_AGENT_OPERATION_FAILED"
+    });
+}
+
+function pagination(req: Request) {
+    const page = Number(req.query.page ?? 1);
+
+    if (!Number.isSafeInteger(page) || page < 1 || page > 10000) {
+        return null;
+    }
+
+    return {
+        page,
+        take: 50,
+        skip: (page - 1) * 50
+    };
+}
+
+router.get("/agents/overview", async (_req, res) => {
+    try {
+        const [
+            overview,
+            waitingReview,
+            failedTasks,
+            failedRuns,
+            latestRun,
+            totals
+        ] = await Promise.all([
+            memory.getOverview(),
+            prisma.agentTask.count({
+                where: { status: "WAITING_REVIEW" }
+            }),
+            prisma.agentTask.count({
+                where: { status: "FAILED" }
+            }),
+            prisma.agentRun.count({
+                where: { status: "FAILED" }
+            }),
+            prisma.agentRun.findFirst({
+                orderBy: { startedAt: "desc" }
+            }),
+            prisma.agentRun.aggregate({
+                _sum: {
+                    apiRequests: true,
+                    candidatesFound: true,
+                    candidatesVerified: true,
+                    databaseWrites: true,
+                    emailsSent: true,
+                    estimatedCostUsd: true
+                }
+            })
+        ]);
+
+        return res.json({
+            ok: true,
+            overview,
+            waitingReview,
+            failedTasks,
+            failedRuns,
+            latestRun,
+            totals: totals._sum,
+            automaticOutreach: false
+        });
+    } catch (error) {
+        return handleError(res, error);
+    }
+});
+
+router.get("/agents/leads", async (req, res) => {
+    try {
+        const paging = pagination(req);
+
+        if (!paging) {
+            return res.status(400).json({
+                error: "INVALID_PAGE"
+            });
+        }
+
+        const search = typeof req.query.q === "string"
+            ? req.query.q.trim().slice(0, 200)
+            : "";
+
+        const where = search ? {
+            name: {
+                contains: search,
+                mode: "insensitive" as const
+            }
+        } : {};
+
+        const [leads, total] = await Promise.all([
+            prisma.agentLead.findMany({
+                where,
+                orderBy: [
+                    { updatedAt: "desc" },
+                    { id: "desc" }
+                ],
+                take: paging.take,
+                skip: paging.skip
+            }),
+            prisma.agentLead.count({ where })
+        ]);
+
+        return res.json({
+            ok: true,
+            leads,
+            total,
+            page: paging.page,
+            pageSize: paging.take
+        });
+    } catch (error) {
+        return handleError(res, error);
+    }
+});
+
+router.get("/agents/tasks", async (req, res) => {
+    try {
+        const paging = pagination(req);
+
+        if (!paging) {
+            return res.status(400).json({
+                error: "INVALID_PAGE"
+            });
+        }
+
+        const where = {
+            status: {
+                in: ["PENDING", "RUNNING", "WAITING_REVIEW"]
+            },
+            ...(req.query.followups === "true" ? {
+                taskType: "REVIEW_COMMERCIAL_FOLLOW_UP"
+            } : {})
+        };
+
+        const [tasks, total] = await Promise.all([
+            prisma.agentTask.findMany({
+                where,
+                orderBy: [
+                    { runAt: "asc" },
+                    { id: "asc" }
+                ],
+                take: paging.take,
+                skip: paging.skip,
+                include: {
+                    lead: {
+                        select: {
+                            id: true,
+                            name: true,
+                            leadType: true,
+                            status: true
+                        }
+                    }
+                }
+            }),
+            prisma.agentTask.count({ where })
+        ]);
+
+        return res.json({
+            ok: true,
+            tasks,
+            total,
+            page: paging.page,
+            pageSize: paging.take
+        });
+    } catch (error) {
+        return handleError(res, error);
+    }
+});
+
+router.get("/agents/runs", async (req, res) => {
+    try {
+        const paging = pagination(req);
+
+        if (!paging) {
+            return res.status(400).json({
+                error: "INVALID_PAGE"
+            });
+        }
+
+        const [runs, total] = await Promise.all([
+            prisma.agentRun.findMany({
+                orderBy: [
+                    { startedAt: "desc" },
+                    { id: "desc" }
+                ],
+                take: paging.take,
+                skip: paging.skip
+            }),
+            prisma.agentRun.count()
+        ]);
+
+        return res.json({
+            ok: true,
+            runs,
+            total,
+            page: paging.page,
+            pageSize: paging.take
+        });
+    } catch (error) {
+        return handleError(res, error);
+    }
+});
+
+router.get("/agents/leads/:id", async (req, res) => {
+    try {
+        const id = String(req.params.id);
+
+        const lead = await prisma.agentLead.findUnique({
+            where: { id },
+            include: {
+                tasks: {
+                    orderBy: { createdAt: "desc" },
+                    take: 50
+                }
+            }
+        });
+
+        if (!lead) {
+            return res.status(404).json({
+                error: "AGENT_LEAD_NOT_FOUND"
+            });
+        }
+
+        return res.json({
+            ok: true,
+            lead,
+            recommendation: await sales.reviewLead(id)
+        });
+    } catch (error) {
+        return handleError(res, error);
+    }
+});
+
+router.post("/agents/leads", async (req, res) => {
+    try {
+        const {
+            name,
+            leadType,
+            sourceUrl,
+            priority,
+            sourceConfirmed
+        } = req.body ?? {};
+
+        if (
+            typeof name !== "string" ||
+            !name.trim() ||
+            name.length > 200 ||
+            typeof sourceUrl !== "string" ||
+            sourceUrl.length > 500 ||
+            sourceConfirmed !== true ||
+            !["CURATOR", "ARTIST", "PARTNER"].includes(leadType) ||
+            !["HIGH", "MEDIUM", "LOW"].includes(priority)
+        ) {
+            return res.status(400).json({
+                error: "INVALID_LEAD_INPUT"
+            });
+        }
+
+        let url: URL;
+
+        try {
+            url = new URL(sourceUrl);
+        } catch {
+            return res.status(400).json({
+                error: "INVALID_SOURCE_URL"
+            });
+        }
+
+        if (
+            url.protocol !== "https:" ||
+            url.username ||
+            url.password
+        ) {
+            return res.status(400).json({
+                error: "INVALID_SOURCE_URL"
+            });
+        }
+
+        url.hash = "";
+        url.search = "";
+
+        const lead = await memory.registerLead({
+            name,
+            leadType,
+            sourceType: "MANUAL",
+            sourceUrl: url.href,
+            identityKey: url.href.replace(/\/$/, ""),
+            priority
+        });
+
+        return res.json({
+            ok: true,
+            lead,
+            emailsSent: 0
+        });
+    } catch (error) {
+        return handleError(res, error);
+    }
+});
+
+router.post("/agents/leads/:id/action", async (req, res) => {
+    try {
+        const {
+            action,
+            note,
+            occurredAt,
+            confirmed
+        } = req.body ?? {};
+
+        const actions = [
+            "CONTACTED",
+            "FOLLOW_UP_DUE",
+            "FOLLOW_UP_SENT",
+            "REPLIED",
+            "CONVERTED",
+            "NOT_INTERESTED",
+            "DO_NOT_CONTACT"
+        ];
+
+        if (
+            !actions.includes(action) ||
+            typeof note !== "string" ||
+            !note.trim() ||
+            note.length > 2000 ||
+            confirmed !== true ||
+            (occurredAt !== undefined &&
+                typeof occurredAt !== "string")
+        ) {
+            return res.status(400).json({
+                error: "INVALID_COMMERCIAL_INPUT"
+            });
+        }
+
+        const result = await commercial.recordAction({
+            leadId: String(req.params.id),
+            action,
+            note,
+            occurredAt: occurredAt
+                ? new Date(occurredAt)
+                : undefined
+        });
+
+        return res.json({
+            ok: true,
+            result
+        });
+    } catch (error) {
+        return handleError(res, error);
+    }
+});
+
+export default router;

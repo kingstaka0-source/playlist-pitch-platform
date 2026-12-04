@@ -1,3 +1,4 @@
+import adminAgents from "./routes/adminAgents";
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
@@ -264,6 +265,8 @@ app.use(followups);
 
 app.use("/campaigns", requireCurrentArtist);
 app.use("/campaigns", campaigns);
+
+app.use("/admin", adminAgents);
 
 
 console.log("AUTH ROUTES REGISTERED");
