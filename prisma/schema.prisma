@@ -101,7 +101,7 @@ model Playlist {
   id                String          @id @default(cuid())
   curatorId         String
   name              String
-  spotifyPlaylistId String?
+  spotifyPlaylistId String? @unique
   genres            String[]
   minBpm            Int?
   maxBpm            Int?
