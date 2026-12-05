@@ -1,3 +1,4 @@
+import adminMailboxRouter from "./routes/adminMailbox";
 import adminAgents from "./routes/adminAgents";
 import "dotenv/config";
 import express from "express";
@@ -266,6 +267,7 @@ app.use(followups);
 app.use("/campaigns", requireCurrentArtist);
 app.use("/campaigns", campaigns);
 
+app.use("/admin/mailbox", adminMailboxRouter);
 app.use("/admin", adminAgents);
 
 
