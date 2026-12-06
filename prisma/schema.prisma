@@ -480,12 +480,14 @@ model AgentLead {
   updatedAt             DateTime @updatedAt
   lastReviewedAt        DateTime?
   tasks                 AgentTask[]
+  contacts              AgentLeadContact[]
 
   @@index([leadType, status])
   @@index([priority, status])
 }
 
 model AgentTask {
+  mailboxMessageKey String? @unique
   id          String     @id @default(cuid())
   agent       String
   taskType    String
@@ -524,4 +526,21 @@ model AgentRun {
 
   @@index([agent, startedAt])
   @@index([status, startedAt])
+}
+
+
+model AgentLeadContact {
+  id          String    @id @default(cuid())
+  leadId      String
+  lead        AgentLead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  email       String
+  displayName String?
+  sourceType  String
+  confirmedAt DateTime?
+  active      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([leadId, email])
+  @@index([email, active])
 }

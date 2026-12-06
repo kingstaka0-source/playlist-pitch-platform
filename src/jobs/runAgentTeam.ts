@@ -2,6 +2,7 @@ import { assertSafeAgentDatabase } from "../services/agents/agentDatabaseGuard";
 import { createAgentTaskScheduler } from "../services/agents/agentTaskScheduler";
 import { createAgentTaskProcessor } from "../services/agents/agentTaskProcessor";
 import "dotenv/config";
+import { createSalesMailboxReview } from "../services/agents/salesMailboxReview";
 import { PrismaClient } from "@prisma/client";
 import { createAgentMemory } from "../services/agents/agentMemory";
 import { createManagerAgent } from "../services/agents/managerAgent";
@@ -29,6 +30,21 @@ async function main() {
         const taskReport = await processor.processPendingTasks(20);
         console.log("AGENT TASK REPORT", JSON.stringify(taskReport));
 
+        const mailboxReview = createSalesMailboxReview(prisma);
+        const mailboxReport = await mailboxReview.reviewInbox();
+
+        if (
+            mailboxReport.emailsSent !== 0 ||
+            mailboxReport.apiRequests !== 0
+        ) {
+            throw new Error("MAILBOX_REVIEW_SAFETY_CHECK_FAILED");
+        }
+
+        console.log(
+            "SALES MAILBOX REPORT",
+            JSON.stringify(mailboxReport)
+        );
+
         const plan = await manager.prepareDailyPlan();
 
         if (
@@ -46,12 +62,12 @@ async function main() {
             where: { id: run.id },
             data: {
                 status: "COMPLETED",
-                report: JSON.parse(JSON.stringify({ ...plan, scheduleReport, taskReport })),
+                report: JSON.parse(JSON.stringify({ ...plan, scheduleReport, taskReport, mailboxReport })),
                 completedAt: new Date(),
                 apiRequests: 0,
                 candidatesFound: 0,
                 candidatesVerified: 0,
-                databaseWrites: 2 + scheduleReport.created + scheduleReport.recovered + taskReport.claimed * 2,
+                databaseWrites: 2 + scheduleReport.created + scheduleReport.recovered + taskReport.claimed * 2 + mailboxReport.databaseWrites,
                 emailsSent: 0,
                 estimatedCostUsd: 0
             }
@@ -62,7 +78,7 @@ async function main() {
         console.log("Run ID:", run.id);
         console.log("Run registration writes: 2");
         console.log("Lead changes: 0");
-        console.log("Task writes:", scheduleReport.created + scheduleReport.recovered + taskReport.claimed * 2);
+        console.log("Task writes:", scheduleReport.created + scheduleReport.recovered + taskReport.claimed * 2 + mailboxReport.databaseWrites);
         console.log("API requests: 0");
         console.log("Emails sent: 0");
         console.log("Estimated cost: $0.00");

@@ -58,6 +58,7 @@ export async function listBusinessInbox() {
       }
 
       const total = mailbox.exists;
+      const uidValidity = mailbox.uidValidity.toString();
       const messages = [];
 
       if (total > 0) {
@@ -75,6 +76,7 @@ export async function listBusinessInbox() {
           messages.push({
             uid: message.uid,
             subject: message.envelope?.subject || "(No subject)",
+            receivedAt: message.internalDate || null,
             from: (message.envelope?.from || []).map(
               sender => ({
                 name: sender.name || "",
@@ -95,6 +97,7 @@ export async function listBusinessInbox() {
         folder: "INBOX",
         total,
         messages: messages.reverse(),
+        uidValidity,
         readOnly: true,
         automaticSending: false,
       };
@@ -216,6 +219,10 @@ export async function readBusinessMessage(uid: number) {
         uid: message.uid,
         subject: parsed.subject || "(No subject)",
         from: parsed.from?.text || "",
+        fromAddresses: (parsed.from?.value || []).map(sender => ({
+          name: sender.name || "",
+          address: sender.address || "",
+        })),
         to: Array.isArray(parsed.to)
           ? parsed.to.map(item => item.text).join(", ")
           : parsed.to?.text || "",
