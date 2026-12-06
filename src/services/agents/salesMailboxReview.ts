@@ -30,7 +30,19 @@ export function createSalesMailboxReview(prisma: PrismaClient) {
             return report;
         }
 
-        const inbox = await listBusinessInbox();
+        let inbox: Awaited<ReturnType<typeof listBusinessInbox>>;
+
+        try {
+            inbox = await listBusinessInbox();
+        } catch {
+            report.status = "MAILBOX_UNAVAILABLE";
+
+            console.warn(
+                "SALES MAILBOX REVIEW: Mailbox temporarily unavailable."
+            );
+
+            return report;
+        }
 
         report.status = "COMPLETED";
 
