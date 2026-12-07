@@ -68,12 +68,33 @@ export function createArtistRecruiter(
             identityKey: candidate.identityKey,
             sourceType: candidate.sourceType,
             sourceUrl: candidate.sourceUrl,
-            priority: assessment.priority as "HIGH" | "MEDIUM" | "LOW"
+            priority: assessment.priority as "HIGH" | "MEDIUM" | "LOW",
+            evidence: {
+                artistQualification: {
+                    score: assessment.score,
+                    priority: assessment.priority,
+                    reasons: assessment.reasons,
+                    criteria: {
+                        independent: candidate.independent === true,
+                        activeRelease: candidate.activeRelease === true,
+                        seekingPromotion: candidate.seekingPromotion === true,
+                        professionalPresence: candidate.professionalPresence === true
+                    },
+                    assessedAt: new Date().toISOString(),
+                    assessmentVersion: 1,
+                    source: "MANUAL_ASSESSMENT"
+                }
+            }
         });
 
         return {
             lead,
-            assessment,
+            assessment:
+                lead.evidence &&
+                typeof lead.evidence === "object" &&
+                !Array.isArray(lead.evidence)
+                    ? lead.evidence.artistQualification ?? null
+                    : null,
             nextAction: "REVIEW_ARTIST_CANDIDATE",
             outreachAllowed: false
         };

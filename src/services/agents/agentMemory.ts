@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 type LeadType = "CURATOR" | "ARTIST" | "PARTNER";
 
@@ -16,6 +16,7 @@ type LeadInput = {
     sourceType: "MANUAL" | "FIRST_PARTY" | "TEST_FIXTURE" | "BRAVE_STORAGE_RIGHTS";
     sourceUrl?: string;
     priority?: "HIGH" | "MEDIUM" | "LOW";
+    evidence?: Prisma.InputJsonObject;
 };
 
 const allowedSources = new Set([
@@ -75,6 +76,7 @@ export function createAgentMemory(prisma: PrismaClient) {
                 sourceUrl,
                 status: "PENDING_REVIEW",
                 priority: input.priority ?? "MEDIUM",
+                evidence: input.evidence,
                 identityVerified: false,
                 contactVerified: false,
                 consentVerified: false,

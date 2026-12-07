@@ -1,3 +1,4 @@
+import { createArtistRecruiter } from "../services/agents/artistRecruiter";
 import { Router, Request, Response } from "express";
 import { prisma } from "../db";
 import { requireAdmin } from "../auth/requireAdmin";
@@ -302,7 +303,8 @@ router.post("/agents/leads", async (req, res) => {
             leadType,
             sourceUrl,
             priority,
-            sourceConfirmed
+            sourceConfirmed,
+            artistQualification
         } = req.body ?? {};
 
         if (
@@ -342,6 +344,52 @@ router.post("/agents/leads", async (req, res) => {
 
         url.hash = "";
         url.search = "";
+
+        if (
+            leadType === "ARTIST" &&
+            artistQualification !== undefined
+        ) {
+            const qualificationKeys = [
+                "independent",
+                "activeRelease",
+                "seekingPromotion",
+                "professionalPresence"
+            ];
+
+            if (
+                !artistQualification ||
+                typeof artistQualification !== "object" ||
+                Array.isArray(artistQualification) ||
+                !qualificationKeys.every(
+                    key => typeof artistQualification[key] === "boolean"
+                )
+            ) {
+                return res.status(400).json({
+                    error: "INVALID_ARTIST_QUALIFICATION"
+                });
+            }
+
+            const recruiter = createArtistRecruiter(prisma);
+
+            const result = await recruiter.registerCandidate({
+                name,
+                sourceType: "MANUAL",
+                sourceUrl: url.href,
+                identityKey: url.href.replace(/\/$/, ""),
+                independent: artistQualification.independent,
+                activeRelease: artistQualification.activeRelease,
+                seekingPromotion: artistQualification.seekingPromotion,
+                professionalPresence: artistQualification.professionalPresence
+            });
+
+            return res.json({
+                ok: true,
+                lead: result.lead,
+                assessment: result.assessment,
+                outreachAllowed: false,
+                emailsSent: 0
+            });
+        }
 
         const lead = await memory.registerLead({
             name,
