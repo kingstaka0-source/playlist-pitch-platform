@@ -13,7 +13,7 @@ type LeadInput = {
     leadType: LeadType;
     name: string;
     identityKey: string;
-    sourceType: "MANUAL" | "FIRST_PARTY" | "TEST_FIXTURE";
+    sourceType: "MANUAL" | "FIRST_PARTY" | "TEST_FIXTURE" | "BRAVE_STORAGE_RIGHTS";
     sourceUrl?: string;
     priority?: "HIGH" | "MEDIUM" | "LOW";
 };
@@ -21,7 +21,8 @@ type LeadInput = {
 const allowedSources = new Set([
     "MANUAL",
     "FIRST_PARTY",
-    "TEST_FIXTURE"
+    "TEST_FIXTURE",
+    "BRAVE_STORAGE_RIGHTS"
 ]);
 
 export function createAgentMemory(prisma: PrismaClient) {

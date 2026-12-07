@@ -1,0 +1,237 @@
+﻿import type { PrismaClient } from "@prisma/client";
+import { createAgentMemory } from "./agentMemory";
+import { createResearchBudget } from "./researchBudget";
+
+const queries = [
+    "reggae spotify playlist curator submit music",
+    "roots reggae playlist music submissions",
+    "dub reggae independent playlist submit track"
+];
+
+type SearchResult = {
+    title?: string;
+    url?: string;
+    description?: string;
+};
+
+function classifyCandidate(item: SearchResult) {
+    if (!item.url || !item.title) return null;
+
+    let url: URL;
+
+    try {
+        url = new URL(item.url);
+    } catch {
+        return null;
+    }
+
+    if (
+        url.protocol !== "https:" ||
+        url.username ||
+        url.password
+    ) return null;
+
+    url.hash = "";
+    url.search = "";
+
+    const host = url.hostname.toLowerCase().replace(/^www\./, "");
+
+    const excluded = [
+        "playlistsupply.com",
+        "playlistmap.com",
+        "isitagoodplaylist.com",
+        "playlistdock.com",
+        "pitchplus.app",
+        "magicnothing.xyz",
+        "submithub.com",
+        "groover.co",
+        "one-submit.com",
+        "droptrack.com",
+        "soundplate.com",
+        "submitlink.io",
+        "playlistpartner.com",
+        "spotify.com",
+        "apple.com",
+        "amazon.com",
+        "qobuz.com",
+        "reddit.com",
+        "youtube.com",
+        "facebook.com",
+        "instagram.com",
+        "tiktok.com"
+    ];
+
+    if (excluded.some(domain =>
+        host === domain || host.endsWith("." + domain)
+    )) return null;
+
+    const name = item.title
+        .replace(/<[^>]*>/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 200);
+
+    if (!name || url.href.length > 500) return null;
+
+    const text = `${name} ${item.description || ""}`.toLowerCase();
+
+    if (!/\b(reggae|dub|dancehall|caribbean)\b/.test(text)) {
+        return null;
+    }
+
+    let leadType: "CURATOR" | "PARTNER";
+    let priority: "HIGH" | "MEDIUM";
+
+    if (/\bradio\b|\bblog\b|\bmagazine\b|music news|airplay/.test(text)) {
+        leadType = "PARTNER";
+        priority = "MEDIUM";
+    } else if (/playlist|curator|music submissions|submit.*music/.test(text)) {
+        leadType = "CURATOR";
+        priority = "HIGH";
+    } else {
+        return null;
+    }
+
+    return {
+        name,
+        leadType,
+        priority,
+        sourceUrl: url.href,
+        identityKey: url.href.replace(/\/$/, ""),
+        sourceType: "BRAVE_STORAGE_RIGHTS" as const
+    };
+}
+
+export function createLeadResearcher(prisma: PrismaClient) {
+    const memory = createAgentMemory(prisma);
+    const budget = createResearchBudget(prisma);
+
+    async function discover() {
+        const report = {
+            agent: "LEAD_RESEARCHER",
+            status: "DISABLED",
+            apiRequests: 0,
+            candidatesFound: 0,
+            candidatesRegistered: 0,
+            candidatesVerified: 0,
+            duplicatesSkipped: 0,
+            failedRequests: 0,
+            emailsSent: 0,
+            estimatedCostUsd: 0
+        };
+
+        if (
+            process.env.AGENT_RESEARCH_ENABLED !== "true" ||
+            process.env.BRAVE_STORAGE_RIGHTS_ENABLED !== "true"
+        ) {
+            return report;
+        }
+
+        const key = process.env.BRAVE_SEARCH_API_KEY;
+
+        if (!key) {
+            report.status = "NOT_CONFIGURED";
+            return report;
+        }
+
+        report.status = "COMPLETED";
+
+        const seen = new Set<string>();
+
+        for (const query of queries) {
+            const reservation = await budget.reserveRequest();
+
+            if (!reservation.allowed) {
+                report.status = reservation.reason;
+                break;
+            }
+
+            report.apiRequests++;
+            report.estimatedCostUsd =
+                Number((report.apiRequests * 0.01).toFixed(2));
+
+            let results: SearchResult[];
+
+            try {
+                const params = new URLSearchParams({
+                    q: query,
+                    count: "10"
+                });
+
+                const response = await fetch(
+                    "https://api.search.brave.com/res/v1/web/search?" + params,
+                    {
+                        headers: {
+                            Accept: "application/json",
+                            "X-Subscription-Token": key
+                        },
+                        signal: AbortSignal.timeout(30000)
+                    }
+                );
+
+                if (!response.ok) {
+                    throw new Error("BRAVE_HTTP_" + response.status);
+                }
+
+                const data = await response.json() as {
+                    web?: { results?: SearchResult[] }
+                };
+
+                results = Array.isArray(data.web?.results)
+                    ? data.web.results
+                    : [];
+
+            } catch {
+                await budget.finishRequest(
+                    reservation.reservationId,
+                    false
+                );
+
+                report.failedRequests++;
+                report.status = "SEARCH_UNAVAILABLE";
+                break;
+            }
+
+            await budget.finishRequest(
+                reservation.reservationId,
+                true
+            );
+
+            for (const item of results) {
+                const candidate = classifyCandidate(item);
+
+                if (!candidate) continue;
+
+                const identityKey =
+                    candidate.leadType.toLowerCase() +
+                    ":" +
+                    candidate.identityKey.toLowerCase();
+
+                if (seen.has(identityKey)) {
+                    report.duplicatesSkipped++;
+                    continue;
+                }
+
+                seen.add(identityKey);
+                report.candidatesFound++;
+
+                const existing = await prisma.agentLead.findUnique({
+                    where: { identityKey },
+                    select: { id: true }
+                });
+
+                if (existing) {
+                    report.duplicatesSkipped++;
+                    continue;
+                }
+
+                await memory.registerLead(candidate);
+                report.candidatesRegistered++;
+            }
+        }
+
+        return report;
+    }
+
+    return { discover };
+}

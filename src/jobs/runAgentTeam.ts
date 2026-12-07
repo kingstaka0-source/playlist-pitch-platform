@@ -6,6 +6,7 @@ import { createSalesMailboxReview } from "../services/agents/salesMailboxReview"
 import { PrismaClient } from "@prisma/client";
 import { createAgentMemory } from "../services/agents/agentMemory";
 import { createManagerAgent } from "../services/agents/managerAgent";
+import { createLeadResearcher } from "../services/agents/leadResearcher";
 
 assertSafeAgentDatabase();
 
@@ -18,6 +19,36 @@ async function main() {
     const run = await memory.startRun("MANAGER_AGENT");
 
     try {
+        const researcher = createLeadResearcher(prisma);
+        const researchReport = await researcher.discover().catch(() => {
+            console.warn("LEAD RESEARCH: Research temporarily unavailable.");
+
+            return {
+                agent: "LEAD_RESEARCHER",
+                status: "RESEARCH_UNAVAILABLE",
+                apiRequests: null,
+                candidatesFound: null,
+                candidatesRegistered: null,
+                candidatesVerified: 0,
+                duplicatesSkipped: null,
+                failedRequests: null,
+                emailsSent: 0,
+                estimatedCostUsd: null
+            };
+        });
+
+        if (
+            researchReport.emailsSent !== 0 ||
+            researchReport.candidatesVerified !== 0
+        ) {
+            throw new Error("RESEARCH_SAFETY_CHECK_FAILED");
+        }
+
+        console.log(
+            "LEAD RESEARCH REPORT",
+            JSON.stringify(researchReport)
+        );
+
         const scheduler = createAgentTaskScheduler(prisma);
         const scheduleReport = await scheduler.scheduleTasks();
 
@@ -62,7 +93,7 @@ async function main() {
             where: { id: run.id },
             data: {
                 status: "COMPLETED",
-                report: JSON.parse(JSON.stringify({ ...plan, scheduleReport, taskReport, mailboxReport })),
+                report: JSON.parse(JSON.stringify({ ...plan, scheduleReport, taskReport, mailboxReport, researchReport })),
                 completedAt: new Date(),
                 apiRequests: 0,
                 candidatesFound: 0,
