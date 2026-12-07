@@ -1,3 +1,4 @@
+import { createCuratorRecruiter } from "../services/agents/curatorRecruiter";
 import { createArtistRecruiter } from "../services/agents/artistRecruiter";
 import { Router, Request, Response } from "express";
 import { prisma } from "../db";
@@ -304,7 +305,8 @@ router.post("/agents/leads", async (req, res) => {
             sourceUrl,
             priority,
             sourceConfirmed,
-            artistQualification
+            artistQualification,
+            curatorQualification
         } = req.body ?? {};
 
         if (
@@ -380,6 +382,52 @@ router.post("/agents/leads", async (req, res) => {
                 activeRelease: artistQualification.activeRelease,
                 seekingPromotion: artistQualification.seekingPromotion,
                 professionalPresence: artistQualification.professionalPresence
+            });
+
+            return res.json({
+                ok: true,
+                lead: result.lead,
+                assessment: result.assessment,
+                outreachAllowed: false,
+                emailsSent: 0
+            });
+        }
+
+        if (
+            leadType === "CURATOR" &&
+            curatorQualification !== undefined
+        ) {
+            const qualificationKeys = [
+                "activePlaylistCurator",
+                "acceptsSubmissions",
+                "relevantGenres",
+                "professionalPresence"
+            ];
+
+            if (
+                !curatorQualification ||
+                typeof curatorQualification !== "object" ||
+                Array.isArray(curatorQualification) ||
+                !qualificationKeys.every(
+                    key => typeof curatorQualification[key] === "boolean"
+                )
+            ) {
+                return res.status(400).json({
+                    error: "INVALID_CURATOR_QUALIFICATION"
+                });
+            }
+
+            const recruiter = createCuratorRecruiter(prisma);
+
+            const result = await recruiter.registerCandidate({
+                name,
+                sourceType: "MANUAL",
+                sourceUrl: url.href,
+                identityKey: url.href.replace(/\/$/, ""),
+                activePlaylistCurator: curatorQualification.activePlaylistCurator,
+                acceptsSubmissions: curatorQualification.acceptsSubmissions,
+                relevantGenres: curatorQualification.relevantGenres,
+                professionalPresence: curatorQualification.professionalPresence
             });
 
             return res.json({
