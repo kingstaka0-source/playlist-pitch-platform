@@ -1,5 +1,5 @@
-﻿import type { PrismaClient } from "@prisma/client";
-import { createAgentMemory } from "./agentMemory";
+import type { PrismaClient } from "@prisma/client";
+
 import { createResearchBudget } from "./researchBudget";
 
 const queries = [
@@ -15,7 +15,11 @@ type SearchResult = {
 };
 
 function classifyCandidate(item: SearchResult) {
-    if (!item.url || !item.title) return null;
+    if (
+        !item ||
+        typeof item.url !== "string" ||
+        typeof item.title !== "string"
+    ) return null;
 
     let url: URL;
 
@@ -103,7 +107,7 @@ function classifyCandidate(item: SearchResult) {
 }
 
 export function createLeadResearcher(prisma: PrismaClient) {
-    const memory = createAgentMemory(prisma);
+
     const budget = createResearchBudget(prisma);
 
     async function discover() {
@@ -165,6 +169,7 @@ export function createLeadResearcher(prisma: PrismaClient) {
                             Accept: "application/json",
                             "X-Subscription-Token": key
                         },
+                        redirect: "error",
                         signal: AbortSignal.timeout(30000)
                     }
                 );
@@ -192,42 +197,91 @@ export function createLeadResearcher(prisma: PrismaClient) {
                 break;
             }
 
-            await budget.finishRequest(
-                reservation.reservationId,
-                true
-            );
+            const requestReport = await prisma.$transaction(async tx => {
+                let found = 0;
+                let registered = 0;
+                let duplicates = 0;
 
-            for (const item of results) {
-                const candidate = classifyCandidate(item);
+                for (const item of results) {
+                    const candidate = classifyCandidate(item);
 
-                if (!candidate) continue;
+                    if (!candidate) continue;
 
-                const identityKey =
-                    candidate.leadType.toLowerCase() +
-                    ":" +
-                    candidate.identityKey.toLowerCase();
+                    const identityKey =
+                        candidate.leadType.toLowerCase() +
+                        ":" +
+                        candidate.identityKey.toLowerCase();
 
-                if (seen.has(identityKey)) {
-                    report.duplicatesSkipped++;
-                    continue;
+                    if (seen.has(identityKey)) {
+                        duplicates++;
+                        continue;
+                    }
+
+                    seen.add(identityKey);
+                    found++;
+
+                    const result = await tx.agentLead.createMany({
+                        data: [{
+                            ...candidate,
+                            identityKey,
+                            status: "PENDING_REVIEW",
+                            identityVerified: false,
+                            contactVerified: false,
+                            consentVerified: false,
+                            outreachAllowed: false
+                        }],
+                        skipDuplicates: true
+                    });
+
+                    registered += result.count;
+                    duplicates += 1 - result.count;
                 }
 
-                seen.add(identityKey);
-                report.candidatesFound++;
-
-                const existing = await prisma.agentLead.findUnique({
-                    where: { identityKey },
-                    select: { id: true }
+                const completed = await tx.agentRun.updateMany({
+                    where: {
+                        id: reservation.reservationId,
+                        agent: "LEAD_RESEARCHER",
+                        mode: "BRAVE_REQUEST",
+                        status: "RUNNING"
+                    },
+                    data: {
+                        status: "COMPLETED",
+                        completedAt: new Date(),
+                        candidatesFound: found,
+                        candidatesVerified: 0,
+                        databaseWrites: 2 + registered,
+                        report: {
+                            candidatesRegistered: registered,
+                            duplicatesSkipped: duplicates
+                        }
+                    }
                 });
 
-                if (existing) {
-                    report.duplicatesSkipped++;
-                    continue;
+                if (completed.count !== 1) {
+                    throw new Error("RESEARCH_RESERVATION_NOT_ACTIVE");
                 }
 
-                await memory.registerLead(candidate);
-                report.candidatesRegistered++;
+                return { found, registered, duplicates };
+            }, {
+                timeout: 30000
+            }).catch(async () => {
+                await budget.finishRequest(
+                    reservation.reservationId,
+                    false
+                );
+
+                return null;
+            });
+
+            if (!requestReport) {
+                report.failedRequests++;
+                report.status = "REGISTRATION_UNAVAILABLE";
+                break;
             }
+
+            report.candidatesFound += requestReport.found;
+            report.candidatesRegistered += requestReport.registered;
+            report.duplicatesSkipped += requestReport.duplicates;
         }
 
         return report;

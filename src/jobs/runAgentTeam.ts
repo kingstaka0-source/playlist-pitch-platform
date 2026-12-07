@@ -108,11 +108,11 @@ async function main() {
         console.log(JSON.stringify(plan, null, 2));
         console.log("Run ID:", run.id);
         console.log("Run registration writes: 2");
-        console.log("Lead changes: 0");
+        console.log("Research leads registered:", researchReport.candidatesRegistered);
         console.log("Task writes:", scheduleReport.created + scheduleReport.recovered + taskReport.claimed * 2 + mailboxReport.databaseWrites);
-        console.log("API requests: 0");
+        console.log("Research API requests:", researchReport.apiRequests);
         console.log("Emails sent: 0");
-        console.log("Estimated cost: $0.00");
+        console.log("Estimated research cost USD:", researchReport.estimatedCostUsd);
         console.log("AGENT TEAM RUN COMPLETED");
 
     } catch (error) {
