@@ -24,6 +24,15 @@ export function createSalesManager(prisma: PrismaClient) {
                 .includes(lead.status)
         ) {
             nextAction = "NO_ACTION";
+        } else if (
+            lead.status === "READY_FOR_OUTREACH"
+        ) {
+            nextAction =
+                lead.identityVerified &&
+                lead.contactVerified &&
+                lead.consentVerified
+                    ? "MANUAL_OUTREACH_REVIEW"
+                    : "MANUAL_REVIEW";
         } else if (!lead.identityVerified) {
             nextAction = "VERIFY_IDENTITY";
         } else if (!lead.contactVerified) {

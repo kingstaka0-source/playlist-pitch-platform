@@ -19,7 +19,7 @@ export function createManagerAgent(prisma: PrismaClient) {
 
             const batch: AgentLead[] = await prisma.agentLead.findMany({
                 where: {
-                    status: "PENDING_REVIEW",
+                    status: { in: ["PENDING_REVIEW", "VERIFIED"] },
                     priority,
                     tasks: {
                         none: {
@@ -47,6 +47,15 @@ export function createManagerAgent(prisma: PrismaClient) {
 
         for (const lead of leads.slice(0, 20)) {
             const review = await sales.reviewLead(lead.id);
+
+            if (![
+                "VERIFY_IDENTITY",
+                "VERIFY_CONTACT",
+                "REVIEW_PERMISSION",
+                "PREPARE_MANUAL_APPROVAL"
+            ].includes(review.nextAction)) {
+                continue;
+            }
 
             const agent =
                 review.nextAction === "PREPARE_MANUAL_APPROVAL"

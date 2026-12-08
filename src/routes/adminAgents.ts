@@ -1,3 +1,4 @@
+import { createLeadVerification } from "../services/agents/leadVerification";
 import { createCuratorRecruiter } from "../services/agents/curatorRecruiter";
 import { createArtistRecruiter } from "../services/agents/artistRecruiter";
 import { Router, Request, Response } from "express";
@@ -505,6 +506,94 @@ router.post("/agents/leads/:id/action", async (req, res) => {
             result
         });
     } catch (error) {
+        return handleError(res, error);
+    }
+});
+
+router.post("/agents/leads/:id/verification", async (req, res) => {
+    try {
+        const founderId =
+            process.env.BUSINESS_MAIL_FOUNDER_USER_ID;
+
+        if (
+            !founderId ||
+            res.locals.adminUserId !== founderId
+        ) {
+            return res.status(403).json({
+                error: "FOUNDER_ACCESS_REQUIRED"
+            });
+        }
+
+        const { step, note, confirmed } = req.body ?? {};
+
+        if (
+            ![
+                "IDENTITY",
+                "CONTACT",
+                "PERMISSION",
+                "FOUNDER_APPROVAL",
+                "REVOKE",
+                "REJECT"
+            ].includes(step) ||
+            typeof note !== "string" ||
+            !note.trim() ||
+            note.length > 2000 ||
+            confirmed !== true
+        ) {
+            return res.status(400).json({
+                error: "INVALID_VERIFICATION_INPUT"
+            });
+        }
+
+        const verification = createLeadVerification(prisma);
+
+        const result = await verification.recordVerification({
+            leadId: String(req.params.id),
+            step,
+            note,
+            confirmed,
+            reviewerId: res.locals.adminUserId
+        });
+
+        return res.json({
+            ok: true,
+            ...result
+        });
+
+    } catch (error) {
+        const message = error instanceof Error
+            ? error.message
+            : "UNKNOWN_ERROR";
+
+        if (message === "INVALID_VERIFICATION_INPUT") {
+            return res.status(400).json({
+                error: message
+            });
+        }
+
+        if ([
+            "VERIFICATION_STATUS_NOT_ALLOWED",
+            "VERIFICATION_PREREQUISITE_REQUIRED",
+            "VERIFICATION_ALREADY_RECORDED",
+            "INVALID_EXISTING_EVIDENCE",
+            "INVALID_VERIFICATION_HISTORY"
+        ].includes(message)) {
+            return res.status(409).json({
+                error: message
+            });
+        }
+
+        if (
+            typeof error === "object" &&
+            error !== null &&
+            "code" in error &&
+            error.code === "P2034"
+        ) {
+            return res.status(409).json({
+                error: "VERIFICATION_CONFLICT_RETRY"
+            });
+        }
+
         return handleError(res, error);
     }
 });
