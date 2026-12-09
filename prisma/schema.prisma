@@ -101,7 +101,7 @@ model Playlist {
   id                String          @id @default(cuid())
   curatorId         String
   name              String
-  spotifyPlaylistId String? @unique
+  spotifyPlaylistId String?         @unique
   genres            String[]
   minBpm            Int?
   maxBpm            Int?
@@ -426,23 +426,23 @@ model Submission {
 }
 
 model OutreachDelivery {
-  id                String   @id @default(cuid())
+  id                String    @id @default(cuid())
   artistId          String
   trackId           String
   curatorId         String?
   playlistId        String?
-  pitchId           String?  @unique
+  pitchId           String?   @unique
   recipientEmail    String
   normalizedEmail   String
-  providerMessageId String?  @unique
-  status            String   @default("RESERVED")
+  providerMessageId String?   @unique
+  status            String    @default("RESERVED")
   source            String
-  reservedAt        DateTime @default(now())
+  reservedAt        DateTime  @default(now())
   sentAt            DateTime?
   failedAt          DateTime?
   lastError         String?
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
   @@index([artistId, trackId])
   @@index([pitchId])
@@ -462,72 +462,72 @@ model OutreachIdentity {
 }
 
 model AgentLead {
-  id                    String   @id @default(cuid())
-  leadType              String
-  name                  String
-  sourceType            String
-  sourceUrl             String?
-  identityKey           String   @unique
-  status                String   @default("PENDING_REVIEW")
-  priority              String   @default("MEDIUM")
-  identityVerified      Boolean  @default(false)
-  contactVerified       Boolean  @default(false)
-  consentVerified       Boolean  @default(false)
-  outreachAllowed       Boolean  @default(false)
-  evidence              Json?
-  notes                 String?
-  createdAt             DateTime @default(now())
-  updatedAt             DateTime @updatedAt
-  lastReviewedAt        DateTime?
-  tasks                 AgentTask[]
-  contacts              AgentLeadContact[]
+  id               String               @id @default(cuid())
+  leadType         String
+  name             String
+  sourceType       String
+  sourceUrl        String?
+  identityKey      String               @unique
+  status           String               @default("PENDING_REVIEW")
+  priority         String               @default("MEDIUM")
+  identityVerified Boolean              @default(false)
+  contactVerified  Boolean              @default(false)
+  consentVerified  Boolean              @default(false)
+  outreachAllowed  Boolean              @default(false)
+  evidence         Json?
+  notes            String?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+  lastReviewedAt   DateTime?
+  tasks            AgentTask[]
+  contacts         AgentLeadContact[]
+  businessEmails   BusinessEmailDraft[]
 
   @@index([leadType, status])
   @@index([priority, status])
 }
 
 model AgentTask {
-  mailboxMessageKey String? @unique
-  id          String     @id @default(cuid())
-  agent       String
-  taskType    String
-  title       String
-  status      String     @default("PENDING")
-  priority    String     @default("MEDIUM")
-  leadId      String?
-  lead        AgentLead? @relation(fields: [leadId], references: [id], onDelete: SetNull)
-  attempts    Int        @default(0)
-  runAt       DateTime   @default(now())
-  startedAt   DateTime?
-  completedAt DateTime?
-  lastError   String?
-  createdAt   DateTime   @default(now())
-  updatedAt   DateTime   @updatedAt
+  mailboxMessageKey String?    @unique
+  id                String     @id @default(cuid())
+  agent             String
+  taskType          String
+  title             String
+  status            String     @default("PENDING")
+  priority          String     @default("MEDIUM")
+  leadId            String?
+  lead              AgentLead? @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  attempts          Int        @default(0)
+  runAt             DateTime   @default(now())
+  startedAt         DateTime?
+  completedAt       DateTime?
+  lastError         String?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
 
   @@index([agent, status, runAt])
   @@index([leadId])
 }
 
 model AgentRun {
-  id                String   @id @default(cuid())
-  agent             String
-  status            String   @default("RUNNING")
-  mode              String   @default("PREVIEW_ONLY")
-  apiRequests       Int      @default(0)
-  candidatesFound   Int      @default(0)
-  candidatesVerified Int     @default(0)
-  databaseWrites    Int      @default(0)
-  emailsSent        Int      @default(0)
-  estimatedCostUsd  Decimal  @default(0) @db.Decimal(12, 6)
-  report            Json?
-  error             String?
-  startedAt         DateTime @default(now())
-  completedAt       DateTime?
+  id                 String    @id @default(cuid())
+  agent              String
+  status             String    @default("RUNNING")
+  mode               String    @default("PREVIEW_ONLY")
+  apiRequests        Int       @default(0)
+  candidatesFound    Int       @default(0)
+  candidatesVerified Int       @default(0)
+  databaseWrites     Int       @default(0)
+  emailsSent         Int       @default(0)
+  estimatedCostUsd   Decimal   @default(0) @db.Decimal(12, 6)
+  report             Json?
+  error              String?
+  startedAt          DateTime  @default(now())
+  completedAt        DateTime?
 
   @@index([agent, startedAt])
   @@index([status, startedAt])
 }
-
 
 model AgentLeadContact {
   id          String    @id @default(cuid())
@@ -543,4 +543,38 @@ model AgentLeadContact {
 
   @@unique([leadId, email])
   @@index([email, active])
+}
+
+model BusinessEmailDraft {
+  id     String     @id @default(cuid())
+  leadId String?
+  lead   AgentLead? @relation(fields: [leadId], references: [id], onDelete: SetNull)
+
+  recipient String
+  subject   String
+  body      String
+
+  status String @default("DRAFT")
+  kind   String @default("COMPOSE")
+
+  replyToMessageId   String?
+  replyToMailboxUid  BigInt?
+  replyToUidValidity String?
+
+  createdBy    String
+  approvedBy   String?
+  approvedAt   DateTime?
+  approvalNote String?
+
+  messageId     String?   @unique
+  sendStartedAt DateTime?
+  sentAt        DateTime?
+  lastError     String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, updatedAt])
+  @@index([leadId, createdAt])
+  @@index([recipient])
 }

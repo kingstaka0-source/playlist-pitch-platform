@@ -119,7 +119,7 @@ export async function listBusinessInbox() {
   }
 }
 
-export async function readBusinessMessage(uid: number) {
+export async function readBusinessMessage(uid: number, expectedUidValidity?: string) {
   const password = process.env.BUSINESS_MAIL_PASSWORD;
 
   if (
@@ -171,6 +171,18 @@ export async function readBusinessMessage(uid: number) {
     );
 
     try {
+      const uidValidity = client.mailbox
+        ? client.mailbox.uidValidity.toString()
+        : "";
+
+      if (
+        !uidValidity ||
+        (expectedUidValidity !== undefined &&
+          expectedUidValidity !== uidValidity)
+      ) {
+        throw new Error("MAILBOX_UID_VALIDITY_CHANGED");
+      }
+
       const metadata = await client.fetchOne(
         String(uid),
         { uid: true, size: true },
@@ -218,6 +230,12 @@ export async function readBusinessMessage(uid: number) {
       return {
         uid: message.uid,
         subject: parsed.subject || "(No subject)",
+        uidValidity,
+        messageId: parsed.messageId || null,
+        replyToAddresses: (parsed.replyTo?.value || []).map(sender => ({
+          name: sender.name || "",
+          address: sender.address || "",
+        })),
         from: parsed.from?.text || "",
         fromAddresses: (parsed.from?.value || []).map(sender => ({
           name: sender.name || "",
