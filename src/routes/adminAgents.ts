@@ -306,6 +306,8 @@ router.post("/agents/leads", async (req, res) => {
             sourceUrl,
             priority,
             sourceConfirmed,
+            relationshipSource = "INDEPENDENT_ONLINE_RESEARCH",
+            relationshipNote = "",
             artistQualification,
             curatorQualification
         } = req.body ?? {};
@@ -314,8 +316,19 @@ router.post("/agents/leads", async (req, res) => {
             typeof name !== "string" ||
             !name.trim() ||
             name.length > 200 ||
-            typeof sourceUrl !== "string" ||
-            sourceUrl.length > 500 ||
+            (sourceUrl !== undefined &&
+                (typeof sourceUrl !== "string" ||
+                    sourceUrl.length > 500)) ||
+            typeof relationshipNote !== "string" ||
+            relationshipNote.length > 2000 ||
+            ![
+                "EXISTING_PERSONAL_RELATIONSHIP",
+                "PREVIOUS_COLLABORATION",
+                "DIRECT_BUSINESS_CORRESPONDENCE",
+                "REFERRAL_OR_INTRODUCTION",
+                "MUSIC_INDUSTRY_EVENT",
+                "INDEPENDENT_ONLINE_RESEARCH"
+            ].includes(relationshipSource) ||
             sourceConfirmed !== true ||
             !["CURATOR", "ARTIST", "PARTNER"].includes(leadType) ||
             !["HIGH", "MEDIUM", "LOW"].includes(priority)
@@ -325,28 +338,92 @@ router.post("/agents/leads", async (req, res) => {
             });
         }
 
-        let url: URL;
+        const onlineResearch =
+            relationshipSource === "INDEPENDENT_ONLINE_RESEARCH";
 
-        try {
-            url = new URL(sourceUrl);
-        } catch {
+        if (!onlineResearch && !relationshipNote.trim()) {
+            return res.status(400).json({
+                error: "RELATIONSHIP_NOTE_REQUIRED"
+            });
+        }
+
+        let normalizedUrl: string | undefined;
+
+        if (sourceUrl?.trim()) {
+            try {
+                const url = new URL(sourceUrl.trim());
+
+                if (
+                    url.protocol !== "https:" ||
+                    url.username ||
+                    url.password
+                ) {
+                    throw new Error("INVALID_SOURCE_URL");
+                }
+
+                url.hash = "";
+                url.search = "";
+                normalizedUrl = url.href;
+            } catch {
+                return res.status(400).json({
+                    error: "INVALID_SOURCE_URL"
+                });
+            }
+        }
+
+        if (onlineResearch && !normalizedUrl) {
             return res.status(400).json({
                 error: "INVALID_SOURCE_URL"
             });
         }
 
-        if (
-            url.protocol !== "https:" ||
-            url.username ||
-            url.password
-        ) {
-            return res.status(400).json({
-                error: "INVALID_SOURCE_URL"
+        const sourceType = onlineResearch
+            ? "MANUAL" as const
+            : "FIRST_PARTY" as const;
+
+        const normalizedName = name.trim()
+            .normalize("NFKC")
+            .replace(/\s+/g, " ")
+            .toLowerCase();
+
+        const identityKey = normalizedUrl
+            ? normalizedUrl.replace(/\/$/, "")
+            : "relationship:" + normalizedName;
+
+        const relationshipEvidence = {
+            source: relationshipSource,
+            note: relationshipNote.trim(),
+            storageConfirmed: true,
+            recordedBy: String(res.locals.adminUserId),
+            recordedAt: new Date().toISOString()
+        };
+
+        const existing = await prisma.agentLead.findFirst({
+            where: {
+                leadType,
+                OR: [
+                    {
+                        name: {
+                            equals: name.trim(),
+                            mode: "insensitive"
+                        }
+                    },
+                    {
+                        identityKey:
+                            leadType.toLowerCase() + ":" +
+                            identityKey.toLowerCase()
+                    }
+                ]
+            },
+            select: { id: true }
+        });
+
+        if (existing) {
+            return res.status(409).json({
+                error: "LEAD_ALREADY_EXISTS",
+                leadId: existing.id
             });
         }
-
-        url.hash = "";
-        url.search = "";
 
         if (
             leadType === "ARTIST" &&
@@ -376,9 +453,10 @@ router.post("/agents/leads", async (req, res) => {
 
             const result = await recruiter.registerCandidate({
                 name,
-                sourceType: "MANUAL",
-                sourceUrl: url.href,
-                identityKey: url.href.replace(/\/$/, ""),
+                sourceType,
+                sourceUrl: normalizedUrl,
+                identityKey,
+                relationshipEvidence,
                 independent: artistQualification.independent,
                 activeRelease: artistQualification.activeRelease,
                 seekingPromotion: artistQualification.seekingPromotion,
@@ -422,9 +500,10 @@ router.post("/agents/leads", async (req, res) => {
 
             const result = await recruiter.registerCandidate({
                 name,
-                sourceType: "MANUAL",
-                sourceUrl: url.href,
-                identityKey: url.href.replace(/\/$/, ""),
+                sourceType,
+                sourceUrl: normalizedUrl,
+                identityKey,
+                relationshipEvidence,
                 activePlaylistCurator: curatorQualification.activePlaylistCurator,
                 acceptsSubmissions: curatorQualification.acceptsSubmissions,
                 relevantGenres: curatorQualification.relevantGenres,
@@ -443,10 +522,13 @@ router.post("/agents/leads", async (req, res) => {
         const lead = await memory.registerLead({
             name,
             leadType,
-            sourceType: "MANUAL",
-            sourceUrl: url.href,
-            identityKey: url.href.replace(/\/$/, ""),
-            priority
+            sourceType,
+            sourceUrl: normalizedUrl,
+            identityKey,
+            priority,
+            evidence: {
+                relationship: relationshipEvidence
+            }
         });
 
         return res.json({

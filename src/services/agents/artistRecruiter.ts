@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { createAgentMemory } from "./agentMemory";
 
 type ArtistCandidate = {
@@ -6,6 +6,7 @@ type ArtistCandidate = {
     identityKey: string;
     sourceType: "MANUAL" | "FIRST_PARTY" | "TEST_FIXTURE";
     sourceUrl?: string;
+    relationshipEvidence?: Prisma.InputJsonObject;
     independent?: boolean;
     activeRelease?: boolean;
     seekingPromotion?: boolean;
@@ -70,6 +71,9 @@ export function createArtistRecruiter(
             sourceUrl: candidate.sourceUrl,
             priority: assessment.priority as "HIGH" | "MEDIUM" | "LOW",
             evidence: {
+                ...(candidate.relationshipEvidence
+                    ? { relationship: candidate.relationshipEvidence }
+                    : {}),
                 artistQualification: {
                     score: assessment.score,
                     priority: assessment.priority,
