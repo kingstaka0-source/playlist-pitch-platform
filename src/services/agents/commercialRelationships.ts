@@ -68,6 +68,10 @@ export function createCommercialRelationships(
                 throw new Error("AGENT_LEAD_NOT_FOUND");
             }
 
+            if (lead.sourceType === "BRAVE_STORAGE_RIGHTS") {
+                throw new Error("BRAVE_RESEARCH_ONLY");
+            }
+
             const allowed = transitions[lead.status] ?? [];
 
             if (!allowed.includes(input.action)) {

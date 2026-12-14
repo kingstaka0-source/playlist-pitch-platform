@@ -20,6 +20,7 @@ export function createManagerAgent(prisma: PrismaClient) {
             const batch: AgentLead[] = await prisma.agentLead.findMany({
                 where: {
                     status: { in: ["PENDING_REVIEW", "VERIFIED"] },
+                    sourceType: { not: "BRAVE_STORAGE_RIGHTS" },
                     priority,
                     tasks: {
                         none: {

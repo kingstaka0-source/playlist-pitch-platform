@@ -63,6 +63,9 @@ export function createAgentMemory(prisma: PrismaClient) {
         }
 
         const identityKey =
+            (input.sourceType === "BRAVE_STORAGE_RIGHTS"
+                ? "brave:"
+                : "") +
             input.leadType.toLowerCase() + ":" + key;
 
         return prisma.agentLead.upsert({

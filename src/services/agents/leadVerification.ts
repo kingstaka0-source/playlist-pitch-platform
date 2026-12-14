@@ -48,6 +48,10 @@ export function createLeadVerification(
                 throw new Error("AGENT_LEAD_NOT_FOUND");
             }
 
+            if (lead.sourceType === "BRAVE_STORAGE_RIGHTS") {
+                throw new Error("BRAVE_RESEARCH_ONLY");
+            }
+
             if (
                 !["PENDING_REVIEW", "VERIFIED", "READY_FOR_OUTREACH"]
                     .includes(lead.status) ||

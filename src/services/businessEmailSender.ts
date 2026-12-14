@@ -114,6 +114,10 @@ export function createBusinessEmailSender(prisma: PrismaClient) {
         throw new Error("CONTACT_BLOCKED");
       }
 
+      if (lead.sourceType === "BRAVE_STORAGE_RIGHTS") {
+        throw new Error("BRAVE_RESEARCH_ONLY");
+      }
+
       const blockedContact = await tx.agentLeadContact.findFirst({
         where: {
           email: recipient,

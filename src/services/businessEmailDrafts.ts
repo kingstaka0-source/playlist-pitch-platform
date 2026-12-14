@@ -82,6 +82,10 @@ export function createBusinessEmailDrafts(prisma: PrismaClient) {
           throw new Error("AGENT_LEAD_NOT_FOUND");
         }
 
+        if (lead.sourceType === "BRAVE_STORAGE_RIGHTS") {
+            throw new Error("BRAVE_RESEARCH_ONLY");
+        }
+
         if (lead.status === "DO_NOT_CONTACT") {
           throw new Error("CONTACT_BLOCKED");
         }
@@ -152,6 +156,10 @@ export function createBusinessEmailDrafts(prisma: PrismaClient) {
 
         if (!lead) {
           throw new Error("AGENT_LEAD_NOT_FOUND");
+        }
+
+        if (lead.sourceType === "BRAVE_STORAGE_RIGHTS") {
+            throw new Error("BRAVE_RESEARCH_ONLY");
         }
 
         if (lead.status === "DO_NOT_CONTACT") {
@@ -289,6 +297,10 @@ export function createBusinessEmailDrafts(prisma: PrismaClient) {
 
         if (!lead) {
           throw new Error("AGENT_LEAD_NOT_FOUND");
+        }
+
+        if (lead.sourceType === "BRAVE_STORAGE_RIGHTS") {
+            throw new Error("BRAVE_RESEARCH_ONLY");
         }
 
         if (lead.status === "DO_NOT_CONTACT") {

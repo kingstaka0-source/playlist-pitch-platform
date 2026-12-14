@@ -208,6 +208,7 @@ export function createLeadResearcher(prisma: PrismaClient) {
                     if (!candidate) continue;
 
                     const identityKey =
+                        "brave:" +
                         candidate.leadType.toLowerCase() +
                         ":" +
                         candidate.identityKey.toLowerCase();

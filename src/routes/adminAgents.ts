@@ -47,6 +47,7 @@ function handleError(res: Response, error: unknown) {
 
     const knownErrors: Record<string, number> = {
         AGENT_LEAD_NOT_FOUND: 404,
+        BRAVE_RESEARCH_ONLY: 409,
         INVALID_AGENT_LEAD: 400,
         INVALID_LEAD_TYPE: 400,
         INVALID_SOURCE_URL: 400,
@@ -401,6 +402,9 @@ router.post("/agents/leads", async (req, res) => {
         const existing = await prisma.agentLead.findFirst({
             where: {
                 leadType,
+                sourceType: {
+                    not: "BRAVE_STORAGE_RIGHTS"
+                },
                 OR: [
                     {
                         name: {

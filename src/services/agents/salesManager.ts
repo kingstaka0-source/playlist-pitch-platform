@@ -11,6 +11,18 @@ export function createSalesManager(prisma: PrismaClient) {
             throw new Error("AGENT_LEAD_NOT_FOUND");
         }
 
+        if (lead.sourceType === "BRAVE_STORAGE_RIGHTS") {
+            return {
+                leadId: lead.id,
+                name: lead.name,
+                leadType: lead.leadType,
+                priority: lead.priority,
+                nextAction: "INDEPENDENT_RESEARCH_REQUIRED",
+                outreachAllowed: false,
+                emailsSent: 0
+            };
+        }
+
         let nextAction = "MANUAL_REVIEW";
 
         if (lead.status === "CONTACTED") {

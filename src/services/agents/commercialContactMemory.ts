@@ -46,6 +46,10 @@ export function createCommercialContactMemory(prisma: PrismaClient) {
                 throw new Error("AGENT_LEAD_NOT_FOUND");
             }
 
+            if (lead.sourceType === "BRAVE_STORAGE_RIGHTS") {
+                throw new Error("BRAVE_RESEARCH_ONLY");
+            }
+
             if (lead.status === "DO_NOT_CONTACT") {
                 throw new Error("CONTACT_BLOCKED");
             }
