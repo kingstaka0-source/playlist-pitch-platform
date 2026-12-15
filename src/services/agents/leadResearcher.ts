@@ -2,11 +2,11 @@ import type { PrismaClient } from "@prisma/client";
 
 import { createResearchBudget } from "./researchBudget";
 
-const queries = [
-    "reggae spotify playlist curator submit music",
-    "roots reggae playlist music submissions",
-    "dub reggae independent playlist submit track"
-];
+import {
+    getDailyResearchQueries,
+    type ResearchQuery,
+    type ResearchLeadType
+} from "./researchStrategy";
 
 type SearchResult = {
     title?: string;
@@ -14,7 +14,10 @@ type SearchResult = {
     description?: string;
 };
 
-function classifyCandidate(item: SearchResult) {
+export function classifyCandidate(
+    item: SearchResult,
+    research: ResearchQuery
+) {
     if (
         !item ||
         typeof item.url !== "string" ||
@@ -79,22 +82,76 @@ function classifyCandidate(item: SearchResult) {
 
     const text = `${name} ${item.description || ""}`.toLowerCase();
 
-    if (!/\b(reggae|dub|dancehall|caribbean)\b/.test(text)) {
-        return null;
-    }
+    const genrePatterns: Record<string, RegExp> = {
+    reggae: /\b(reggae|roots reggae|caribbean)\b/i,
+    dancehall: /\b(dancehall|reggae|caribbean)\b/i,
+    dub: /\b(dub|reggae)\b/i,
+    afrobeats: /\b(afrobeats?|afropop|afrobeat|african music)\b/i,
+    soul: /\b(soul|r&b|rnb|rhythm and blues)\b/i,
+    hiphop: /\b(hip[\s-]?hop|rap)\b/i,
+    "world music": /\b(world music|global music|traditional music)\b/i
+};
 
-    let leadType: "CURATOR" | "PARTNER";
-    let priority: "HIGH" | "MEDIUM";
+const genrePattern = genrePatterns[research.genre];
 
-    if (/\bradio\b|\bblog\b|\bmagazine\b|music news|airplay/.test(text)) {
-        leadType = "PARTNER";
+if (!genrePattern || !genrePattern.test(text)) {
+    return null;
+}
+
+const partnerSignal =
+    /\b(radio|blog|magazine|media platform|music news|airplay|music publication)\b/i;
+
+const curatorSignal =
+    /\b(playlist|curator|playlist submissions)\b/i;
+
+const artistSignal =
+    /\b(artist|musician|singer|rapper|band|songwriter|producer)\b/i;
+
+const releaseSignal =
+    /\b(single|album|ep|release|discography|new music)\b/i;
+
+let leadType: ResearchLeadType;
+let priority: "HIGH" | "MEDIUM";
+
+switch (research.leadType) {
+    case "ARTIST":
+        if (
+            partnerSignal.test(text) ||
+            curatorSignal.test(text) ||
+            !artistSignal.test(text) ||
+            !releaseSignal.test(text)
+        ) {
+            return null;
+        }
+
+        leadType = "ARTIST";
         priority = "MEDIUM";
-    } else if (/playlist|curator|music submissions|submit.*music/.test(text)) {
+        break;
+
+    case "CURATOR":
+        if (
+            partnerSignal.test(text) ||
+            !curatorSignal.test(text)
+        ) {
+            return null;
+        }
+
         leadType = "CURATOR";
         priority = "HIGH";
-    } else {
+        break;
+
+    case "PARTNER":
+        if (!partnerSignal.test(text)) {
+            return null;
+        }
+
+        leadType = "PARTNER";
+        priority = "MEDIUM";
+        break;
+
+    default:
         return null;
-    }
+}
 
     return {
         name,
@@ -142,7 +199,9 @@ export function createLeadResearcher(prisma: PrismaClient) {
 
         const seen = new Set<string>();
 
-        for (const query of queries) {
+        const queries = getDailyResearchQueries();
+
+for (const research of queries) {
             const reservation = await budget.reserveRequest();
 
             if (!reservation.allowed) {
@@ -158,7 +217,7 @@ export function createLeadResearcher(prisma: PrismaClient) {
 
             try {
                 const params = new URLSearchParams({
-                    q: query,
+                    q: research.query,
                     count: "10"
                 });
 
@@ -203,7 +262,7 @@ export function createLeadResearcher(prisma: PrismaClient) {
                 let duplicates = 0;
 
                 for (const item of results) {
-                    const candidate = classifyCandidate(item);
+                    const candidate = classifyCandidate(item, research);
 
                     if (!candidate) continue;
 

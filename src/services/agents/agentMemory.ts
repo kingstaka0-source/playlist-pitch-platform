@@ -163,13 +163,25 @@ export function createAgentMemory(prisma: PrismaClient) {
     async function getOverview() {
         const [
             leads,
+            researchCandidates,
             pendingTasks,
             runningTasks,
             completedRuns,
             verifiedLeads,
             outreachAllowed
         ] = await Promise.all([
-            prisma.agentLead.count(),
+            prisma.agentLead.count({
+                where: {
+                    sourceType: {
+                        in: ["MANUAL", "FIRST_PARTY"]
+                    }
+                }
+            }),
+            prisma.agentLead.count({
+                where: {
+                    sourceType: "BRAVE_STORAGE_RIGHTS"
+                }
+            }),
             prisma.agentTask.count({
                 where: { status: "PENDING" }
             }),
@@ -189,6 +201,7 @@ export function createAgentMemory(prisma: PrismaClient) {
 
         return {
             leads,
+            researchCandidates,
             pendingTasks,
             runningTasks,
             completedRuns,
