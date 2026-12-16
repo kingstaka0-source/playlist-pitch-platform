@@ -1,5 +1,6 @@
 import adminMailboxRouter from "./routes/adminMailbox";
 import adminAgents from "./routes/adminAgents";
+import publicMarketing from "./routes/publicMarketing";
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
@@ -157,6 +158,7 @@ app.use(express.json({ limit: "1mb" }));
 
 // Publieke route
 app.use(health);
+app.use("/public/articles", publicMarketing);
 
 // Clerk bootstrap: authenticatie wordt in de route zelf gecontroleerd
 app.use("/auth", authRoutes);

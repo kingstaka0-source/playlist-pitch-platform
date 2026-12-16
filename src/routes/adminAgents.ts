@@ -1,3 +1,4 @@
+import { createMarketingPublication } from "../services/agents/marketingPublication";
 import { raw as marketingRawBody } from "express";
 import {
     createMarketingAssetService
@@ -979,5 +980,73 @@ router.post(
         }
     }
 );
+
+
+const marketingPublication = createMarketingPublication(prisma);
+
+function handlePublicationError(res: Response, error: unknown) {
+    const message = error instanceof Error ? error.message : "UNKNOWN_ERROR";
+    const errors: Record<string, number> = {
+        INVALID_PUBLICATION_DECISION: 400,
+        MARKETING_DRAFT_NOT_FOUND: 404,
+        MARKETING_REVISION_CONFLICT: 409,
+        MARKETING_ARTICLE_NOT_APPROVED: 409,
+        MARKETING_ARTICLE_ALREADY_PUBLISHED: 409,
+        MARKETING_ARTICLE_NOT_PUBLISHED: 409
+    };
+    if (Object.prototype.hasOwnProperty.call(errors, message)) {
+        return res.status(errors[message]).json({ error: message });
+    }
+    return handleMarketingError(res, error);
+}
+
+router.get("/agents/marketing/publications", async (_req, res) => {
+    if (!hasMarketingFounderAccess(res)) {
+        return res.status(403).json({ error: "FOUNDER_ACCESS_REQUIRED" });
+    }
+    try {
+        return res.json({
+            ok: true,
+            publications: await marketingPublication.listAdmin(),
+            automaticPublishing: false
+        });
+    } catch (error) {
+        return handlePublicationError(res, error);
+    }
+});
+
+router.post("/agents/marketing/drafts/:id/publish", async (req, res) => {
+    if (!hasMarketingFounderAccess(res)) {
+        return res.status(403).json({ error: "FOUNDER_ACCESS_REQUIRED" });
+    }
+    try {
+        return res.json({
+            ok: true,
+            ...await marketingPublication.publish(
+                String(req.params.id), res.locals.adminUserId, req.body ?? {}
+            ),
+            automaticPublishing: false
+        });
+    } catch (error) {
+        return handlePublicationError(res, error);
+    }
+});
+
+router.post("/agents/marketing/drafts/:id/unpublish", async (req, res) => {
+    if (!hasMarketingFounderAccess(res)) {
+        return res.status(403).json({ error: "FOUNDER_ACCESS_REQUIRED" });
+    }
+    try {
+        return res.json({
+            ok: true,
+            ...await marketingPublication.unpublish(
+                String(req.params.id), res.locals.adminUserId, req.body ?? {}
+            ),
+            automaticPublishing: false
+        });
+    } catch (error) {
+        return handlePublicationError(res, error);
+    }
+});
 
 export default router;

@@ -118,6 +118,13 @@ export function createMarketingReview(prisma: PrismaClient) {
                 throw new Error("MARKETING_REVISION_CONFLICT");
             }
 
+            if (draft.contentType === "SEO_ARTICLE") {
+                await tx.marketingPublication.updateMany({
+                    where: { draftId: id, unpublishedAt: null },
+                    data: { unpublishedAt: new Date(), unpublishedBy: reviewerId }
+                });
+            }
+
             return tx.marketingDraft.findUniqueOrThrow({
                 where: { id }
             });
@@ -216,6 +223,13 @@ export function createMarketingReview(prisma: PrismaClient) {
 
             if (updated.count !== 1) {
                 throw new Error("MARKETING_REVISION_CONFLICT");
+            }
+
+            if (draft.contentType === "SEO_ARTICLE") {
+                await tx.marketingPublication.updateMany({
+                    where: { draftId: id, unpublishedAt: null },
+                    data: { unpublishedAt: new Date(), unpublishedBy: reviewerId }
+                });
             }
 
             return tx.marketingDraft.findUniqueOrThrow({

@@ -603,6 +603,8 @@ model MarketingDraft {
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
+  publication MarketingPublication?
+
   @@index([status, createdAt])
   @@index([audience, planDate])
 }
@@ -621,4 +623,21 @@ model MarketingAsset {
   createdAt         DateTime  @default(now())
 
   @@index([audience, contentType])
+}
+
+model MarketingPublication {
+  draftId        String         @id
+  draft          MarketingDraft @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  slug           String         @unique
+  sourceRevision Int
+  headline       String
+  description    String
+  body           String
+  audience       String
+  publishedBy    String
+  publishedAt    DateTime
+  unpublishedBy  String?
+  unpublishedAt  DateTime?
+
+  @@index([unpublishedAt, publishedAt])
 }
