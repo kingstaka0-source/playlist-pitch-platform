@@ -1,3 +1,11 @@
+import { raw as marketingRawBody } from "express";
+import {
+    createMarketingAssetService
+} from "../services/agents/marketingAssetService";
+import {
+    MARKETING_FILE_LIMIT_BYTES
+} from "../services/agents/marketingMediaCatalog";
+import { createMarketingReview } from "../services/agents/marketingReview";
 import { createLeadVerification } from "../services/agents/leadVerification";
 import { createCuratorRecruiter } from "../services/agents/curatorRecruiter";
 import { createArtistRecruiter } from "../services/agents/artistRecruiter";
@@ -683,5 +691,293 @@ router.post("/agents/leads/:id/verification", async (req, res) => {
         return handleError(res, error);
     }
 });
+
+
+const marketingReview = createMarketingReview(prisma);
+
+function hasMarketingFounderAccess(res: Response) {
+    const founderId = process.env.BUSINESS_MAIL_FOUNDER_USER_ID;
+
+    return (
+        typeof res.locals.adminUserId === "string" &&
+        !!founderId &&
+        res.locals.adminUserId === founderId
+    );
+}
+
+function handleMarketingError(res: Response, error: unknown) {
+    const message = error instanceof Error
+        ? error.message
+        : "UNKNOWN_ERROR";
+
+    const errors: Record<string, number> = {
+        MARKETING_DRAFT_NOT_FOUND: 404,
+        INVALID_MARKETING_CONTENT: 400,
+        INVALID_MARKETING_HASHTAGS: 400,
+        INVALID_MARKETING_REVISION: 400,
+        INVALID_MARKETING_DECISION: 400,
+        INVALID_MARKETING_STATE: 409,
+        MARKETING_REVISION_CONFLICT: 409,
+        MARKETING_CONTENT_NOT_READY: 409,
+        MARKETING_MEDIA_UNKNOWN: 400,
+        MARKETING_MEDIA_INVALID: 400,
+        MARKETING_MEDIA_RIGHTS_REQUIRED: 400,
+        MARKETING_MEDIA_NOT_FOUND: 404,
+        MARKETING_MEDIA_TOO_LARGE: 413,
+        MARKETING_MEDIA_CAPACITY: 409,
+        MARKETING_MEDIA_IMMUTABLE: 409,
+        MARKETING_MEDIA_REVOKED: 409
+    };
+
+    if (errors[message]) {
+        return res.status(errors[message]).json({
+            error: message
+        });
+    }
+
+    return handleError(res, error);
+}
+
+router.get("/agents/marketing/drafts", async (req, res) => {
+
+    if (!hasMarketingFounderAccess(res)) {
+        return res.status(403).json({
+            error: "FOUNDER_ACCESS_REQUIRED"
+        });
+    }
+
+    try {
+        const paging = pagination(req);
+
+        if (!paging) {
+            return res.status(400).json({
+                error: "INVALID_PAGE"
+            });
+        }
+
+        const status = req.query.status;
+
+        if (
+            status !== undefined &&
+            (
+                typeof status !== "string" ||
+                !["DRAFT", "APPROVED", "REJECTED"].includes(status)
+            )
+        ) {
+            return res.status(400).json({
+                error: "INVALID_MARKETING_STATE"
+            });
+        }
+
+        const where = typeof status === "string"
+            ? { status }
+            : {};
+
+        const [drafts, total] = await Promise.all([
+            prisma.marketingDraft.findMany({
+                where,
+                orderBy: { createdAt: "desc" },
+                skip: paging.skip,
+                take: paging.take
+            }),
+            prisma.marketingDraft.count({ where })
+        ]);
+
+        return res.json({
+            ok: true,
+            drafts,
+            total,
+            page: paging.page,
+            pageSize: paging.take,
+            publishingAllowed: false
+        });
+
+    } catch (error) {
+        return handleMarketingError(res, error);
+    }
+});
+
+router.post("/agents/marketing/drafts/:id/edit", async (req, res) => {
+
+    if (!hasMarketingFounderAccess(res)) {
+        return res.status(403).json({
+            error: "FOUNDER_ACCESS_REQUIRED"
+        });
+    }
+
+    try {
+        const draft = await marketingReview.editDraft(
+            req.params.id,
+            res.locals.adminUserId,
+            req.body ?? {}
+        );
+
+        return res.json({
+            ok: true,
+            draft,
+            publishingAllowed: false
+        });
+
+    } catch (error) {
+        return handleMarketingError(res, error);
+    }
+});
+
+router.post("/agents/marketing/drafts/:id/review", async (req, res) => {
+
+    if (!hasMarketingFounderAccess(res)) {
+        return res.status(403).json({
+            error: "FOUNDER_ACCESS_REQUIRED"
+        });
+    }
+
+    try {
+        const draft = await marketingReview.reviewDraft(
+            req.params.id,
+            res.locals.adminUserId,
+            req.body ?? {}
+        );
+
+        return res.json({
+            ok: true,
+            draft,
+            publishingAllowed: false,
+            postsPublished: 0
+        });
+
+    } catch (error) {
+        return handleMarketingError(res, error);
+    }
+});
+
+
+const marketingAssets = createMarketingAssetService(prisma);
+
+router.get("/agents/marketing/assets", async (_req, res) => {
+
+    if (!hasMarketingFounderAccess(res)) {
+        return res.status(403).json({
+            error: "FOUNDER_ACCESS_REQUIRED"
+        });
+    }
+
+    try {
+        return res.json({
+            ok: true,
+            ...await marketingAssets.listAssets()
+        });
+    } catch (error) {
+        return handleMarketingError(res, error);
+    }
+});
+
+router.post(
+    "/agents/marketing/assets/:key",
+    (req, res, next) => {
+
+        if (!hasMarketingFounderAccess(res)) {
+            return res.status(403).json({
+                error: "FOUNDER_ACCESS_REQUIRED"
+            });
+        }
+
+        if (req.query.rightsConfirmed !== "true") {
+            return res.status(400).json({
+                error: "MARKETING_MEDIA_RIGHTS_REQUIRED"
+            });
+        }
+
+        if (!req.is("application/octet-stream")) {
+            return res.status(400).json({
+                error: "MARKETING_MEDIA_INVALID"
+            });
+        }
+
+        next();
+    },
+    marketingRawBody({
+        type: "application/octet-stream",
+        limit: MARKETING_FILE_LIMIT_BYTES
+    }),
+    async (req, res) => {
+
+        try {
+            const result = await marketingAssets.registerAsset(
+                req.params.key,
+                req.body,
+                res.locals.adminUserId,
+                true
+            );
+
+            return res.json({
+                ok: true,
+                ...result
+            });
+        } catch (error) {
+            return handleMarketingError(res, error);
+        }
+    }
+);
+
+router.get(
+    "/agents/marketing/assets/:key/preview",
+    async (req, res) => {
+
+        if (!hasMarketingFounderAccess(res)) {
+            return res.status(403).json({
+                error: "FOUNDER_ACCESS_REQUIRED"
+            });
+        }
+
+        try {
+            const asset = await marketingAssets.getPreview(
+                req.params.key
+            );
+
+            res.setHeader("Cache-Control", "private, no-store");
+            res.setHeader("X-Content-Type-Options", "nosniff");
+            res.setHeader("Content-Disposition", "inline");
+
+            return res
+                .type(asset.mimeType)
+                .send(Buffer.from(asset.content));
+
+        } catch (error) {
+            return handleMarketingError(res, error);
+        }
+    }
+);
+
+router.post(
+    "/agents/marketing/assets/:key/revoke",
+    async (req, res) => {
+
+        if (!hasMarketingFounderAccess(res)) {
+            return res.status(403).json({
+                error: "FOUNDER_ACCESS_REQUIRED"
+            });
+        }
+
+        if (req.body?.confirmed !== true) {
+            return res.status(400).json({
+                error: "INVALID_MARKETING_DECISION"
+            });
+        }
+
+        try {
+            return res.json({
+                ok: true,
+                ...await marketingAssets.revokeAsset(
+                    req.params.key,
+                    res.locals.adminUserId
+                ),
+                publishingAllowed: false
+            });
+
+        } catch (error) {
+            return handleMarketingError(res, error);
+        }
+    }
+);
 
 export default router;

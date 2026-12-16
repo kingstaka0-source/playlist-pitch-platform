@@ -578,3 +578,47 @@ model BusinessEmailDraft {
   @@index([leadId, createdAt])
   @@index([recipient])
 }
+
+model MarketingDraft {
+  id                String    @id @default(cuid())
+  generationKey     String    @unique
+  planDate          String
+  audience          String
+  contentType       String
+  topic             String
+  headline          String
+  caption           String
+  hashtags          String[]
+  callToAction      String
+  destinationUrl    String
+  assetKey          String?
+  articleBody       String?
+  materialStatus    String    @default("PENDING")
+  status            String    @default("DRAFT")
+  revision          Int       @default(1)
+  reviewedBy        String?
+  reviewNote        String?
+  approvedAt        DateTime?
+  rejectedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@index([audience, planDate])
+}
+
+model MarketingAsset {
+  key               String    @id
+  audience          String
+  contentType       String
+  mimeType          String
+  byteLength        Int
+  sha256            String
+  content           Bytes
+  registeredBy      String
+  rightsConfirmedAt DateTime
+  revokedAt         DateTime?
+  createdAt         DateTime  @default(now())
+
+  @@index([audience, contentType])
+}

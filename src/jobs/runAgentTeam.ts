@@ -7,6 +7,7 @@ import { PrismaClient } from "@prisma/client";
 import { createAgentMemory } from "../services/agents/agentMemory";
 import { createManagerAgent } from "../services/agents/managerAgent";
 import { createLeadResearcher } from "../services/agents/leadResearcher";
+import { createMarketingAgent } from "../services/agents/marketingAgent";
 
 assertSafeAgentDatabase();
 
@@ -76,6 +77,44 @@ async function main() {
             JSON.stringify(mailboxReport)
         );
 
+        const marketingReport =
+            process.env.AGENT_MARKETING_ENABLED === "true"
+                ? await createMarketingAgent(prisma).prepareDailyDraft()
+                    .catch(() => {
+                        console.warn("MARKETING AGENT: Draft preparation failed.");
+
+                        return {
+                            agent: "MARKETING_AGENT",
+                            status: "FAILED",
+                            postsPublished: 0,
+                            apiRequests: 0,
+                            emailsSent: 0,
+                            estimatedCostUsd: 0
+                        };
+                    })
+                : {
+                    agent: "MARKETING_AGENT",
+                    status: "DISABLED",
+                    postsPublished: 0,
+                    apiRequests: 0,
+                    emailsSent: 0,
+                    estimatedCostUsd: 0
+                };
+
+        if (
+            marketingReport.postsPublished !== 0 ||
+            marketingReport.apiRequests !== 0 ||
+            marketingReport.emailsSent !== 0 ||
+            marketingReport.estimatedCostUsd !== 0
+        ) {
+            throw new Error("MARKETING_SAFETY_CHECK_FAILED");
+        }
+
+        console.log(
+            "MARKETING AGENT REPORT",
+            JSON.stringify(marketingReport)
+        );
+
         const plan = await manager.prepareDailyPlan();
 
         if (
@@ -93,7 +132,7 @@ async function main() {
             where: { id: run.id },
             data: {
                 status: "COMPLETED",
-                report: JSON.parse(JSON.stringify({ ...plan, scheduleReport, taskReport, mailboxReport, researchReport })),
+                report: JSON.parse(JSON.stringify({ ...plan, scheduleReport, taskReport, mailboxReport, researchReport, marketingReport })),
                 completedAt: new Date(),
                 apiRequests: 0,
                 candidatesFound: 0,
