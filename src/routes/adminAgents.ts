@@ -1,5 +1,6 @@
 import { createMarketingPublication } from "../services/agents/marketingPublication";
 import { getMarketingSeoOverview } from "../services/agents/marketingSeo";
+import { getBusinessGrowthOverview, parseGrowthMonthCount } from "../services/businessGrowth";
 import { raw as marketingRawBody } from "express";
 import {
     createMarketingAssetService
@@ -739,6 +740,23 @@ function handleMarketingError(res: Response, error: unknown) {
 
     return handleError(res, error);
 }
+
+// Founder-only business aggregates. No Stripe, Clerk or Google API reads.
+router.get("/business/growth", async (req, res) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    const founderId = process.env.BUSINESS_MAIL_FOUNDER_USER_ID;
+    if (!founderId || !hasMarketingFounderAccess(res)) {
+        return res.status(403).json({ error: "FOUNDER_ACCESS_REQUIRED" });
+    }
+    const months = parseGrowthMonthCount(req.query.months);
+    if (months === null) return res.status(400).json({ error: "INVALID_MONTH_COUNT" });
+    try {
+        return res.json({ ok: true, ...await getBusinessGrowthOverview(prisma, months, founderId) });
+    } catch {
+        console.warn("BUSINESS GROWTH: Overview unavailable.");
+        return res.status(503).json({ error: "BUSINESS_GROWTH_UNAVAILABLE" });
+    }
+});
 
 // Founder-only historical Search Console data. This route never calls Google.
 router.get("/agents/marketing/seo", async (_req, res) => {
