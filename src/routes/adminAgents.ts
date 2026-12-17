@@ -1,4 +1,5 @@
 import { createMarketingPublication } from "../services/agents/marketingPublication";
+import { getMarketingSeoOverview } from "../services/agents/marketingSeo";
 import { raw as marketingRawBody } from "express";
 import {
     createMarketingAssetService
@@ -738,6 +739,20 @@ function handleMarketingError(res: Response, error: unknown) {
 
     return handleError(res, error);
 }
+
+// Founder-only historical Search Console data. This route never calls Google.
+router.get("/agents/marketing/seo", async (_req, res) => {
+    if (!hasMarketingFounderAccess(res)) {
+        return res.status(403).json({ error: "FOUNDER_ACCESS_REQUIRED" });
+    }
+    res.setHeader("Cache-Control", "private, no-store");
+    try {
+        return res.json({ ok: true, ...await getMarketingSeoOverview(prisma) });
+    } catch {
+        console.warn("SEO INTELLIGENCE: Overview unavailable.");
+        return res.status(503).json({ error: "SEO_OVERVIEW_UNAVAILABLE" });
+    }
+});
 
 router.get("/agents/marketing/drafts", async (req, res) => {
 

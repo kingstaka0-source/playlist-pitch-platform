@@ -641,3 +641,21 @@ model MarketingPublication {
 
   @@index([unpublishedAt, publishedAt])
 }
+
+model MarketingSeoSnapshot {
+  weekKey           String    @id
+  startDate         String
+  endDate           String
+  previousStartDate String
+  previousEndDate   String
+  status            String
+  attempts          Int       @default(0)
+  startedAt         DateTime
+  completedAt       DateTime?
+  searchRequests    Int       @default(0)
+  oauthRequests     Int       @default(0)
+  error             String?
+  data              Json?
+
+  @@index([status, weekKey])
+}

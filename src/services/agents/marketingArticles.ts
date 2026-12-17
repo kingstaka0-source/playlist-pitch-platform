@@ -104,7 +104,8 @@ const curatorArticles: MarketingArticle[] = [
 ];
 
 export function getMarketingArticle(
-    plan: MarketingPlan
+    plan: MarketingPlan,
+    options?: { preferredKeys: readonly string[]; usedKeys: readonly string[] }
 ): MarketingArticle | null {
 
     if (plan.contentType !== "SEO_ARTICLE") {
@@ -125,5 +126,17 @@ export function getMarketingArticle(
         ((rotation % library.length) + library.length) %
         library.length;
 
+    if (options) {
+        const used = new Set(options.usedKeys);
+        for (const key of options.preferredKeys) {
+            const preferred = library.find(item => item.key === key && !used.has(item.key));
+            if (preferred) return preferred;
+        }
+        for (let offset = 0; offset < library.length; offset++) {
+            const next = library[(index + offset) % library.length];
+            if (!used.has(next.key)) return next;
+        }
+        // All catalog articles already exist: preserve the existing deduplication behavior.
+    }
     return library[index];
 }

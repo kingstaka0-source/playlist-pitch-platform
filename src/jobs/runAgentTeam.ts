@@ -8,6 +8,7 @@ import { createAgentMemory } from "../services/agents/agentMemory";
 import { createManagerAgent } from "../services/agents/managerAgent";
 import { createLeadResearcher } from "../services/agents/leadResearcher";
 import { createMarketingAgent } from "../services/agents/marketingAgent";
+import { collectWeeklyMarketingSeo } from "../services/agents/marketingSeo";
 
 assertSafeAgentDatabase();
 
@@ -77,6 +78,13 @@ async function main() {
             JSON.stringify(mailboxReport)
         );
 
+        // Independent, opt-in Google read-only collector. Never changes the draft agent safety counters.
+        const seoReport = await collectWeeklyMarketingSeo(prisma).catch(() => {
+            console.warn("SEO INTELLIGENCE: Collection unavailable.");
+            return { status: "FAILED", searchRequests: null, oauthRequests: null };
+        });
+        console.log("SEO INTELLIGENCE REPORT", JSON.stringify(seoReport));
+
         const marketingReport =
             process.env.AGENT_MARKETING_ENABLED === "true"
                 ? await createMarketingAgent(prisma).prepareDailyDraft()
@@ -132,7 +140,7 @@ async function main() {
             where: { id: run.id },
             data: {
                 status: "COMPLETED",
-                report: JSON.parse(JSON.stringify({ ...plan, scheduleReport, taskReport, mailboxReport, researchReport, marketingReport })),
+                report: JSON.parse(JSON.stringify({ ...plan, scheduleReport, taskReport, mailboxReport, researchReport, marketingReport, seoReport })),
                 completedAt: new Date(),
                 apiRequests: 0,
                 candidatesFound: 0,

@@ -1,6 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { getDailyMarketingPlan } from "./marketingStrategy";
 import { getMarketingArticle } from "./marketingArticles";
+import { getSeoArticlePriorities } from "./marketingSeo";
 import {
     isMarketingAssetReady,
     marketingAssetReadinessSelect
@@ -11,7 +12,20 @@ export function createMarketingAgent(prisma: PrismaClient) {
     async function prepareDailyDraft(now: Date = new Date()) {
 
         const plan = getDailyMarketingPlan(now);
-        const article = getMarketingArticle(plan);
+        let article = getMarketingArticle(plan);
+        let seoSelection = "ROTATION";
+        if (plan.contentType === "SEO_ARTICLE" && process.env.AGENT_SEO_ENABLED === "true") {
+            const preferred = await getSeoArticlePriorities(prisma, now).catch(() => [] as string[]);
+            const existing = await prisma.marketingDraft.findMany({
+                where: { generationKey: { startsWith: "seo:" } },
+                select: { generationKey: true }
+            });
+            const used = existing.map(draft => draft.generationKey.slice(4));
+            article = getMarketingArticle(plan, { preferredKeys: preferred, usedKeys: used });
+            if (article && preferred.includes(article.key) && !used.includes(article.key)) {
+                seoSelection = "SEARCH_CONSOLE";
+            }
+        }
 
         const generationKey = article
             ? `seo:${article.key}`
@@ -68,6 +82,7 @@ export function createMarketingAgent(prisma: PrismaClient) {
                 date: plan.date,
                 draftPlanDate: draft.planDate,
                 articleKey: article?.key ?? null,
+                seoSelection,
                 audience: draft.audience,
                 contentType: draft.contentType,
                 materialStatus: draft.materialStatus,
