@@ -20,6 +20,7 @@ import { dashboard } from "./routes/dashboard";
 import { billing } from "./routes/billing";
 import { spotifyAuth } from "./routes/spotifyAuth";
 import { stripeWebhookHandler } from "./routes/stripeWebhooks";
+import { clerkLifecycleWebhookHandler } from "./routes/clerkLifecycle";
 import { resendWebhookHandler } from "./routes/resendWebhooks";
 import { legal } from "./routes/legal";
 import { matchJobs } from "./routes/matchJobs";
@@ -145,6 +146,13 @@ app.post(
   "/webhooks/stripe",
   express.raw({ type: "application/json" }),
   stripeWebhookHandler
+);
+
+// Separate signed reporting-only endpoint; never changes the Stripe webhook.
+app.post(
+  "/webhooks/clerk-lifecycle",
+  express.raw({ type: "application/json", limit: "256kb" }),
+  clerkLifecycleWebhookHandler
 );
 
 app.post(

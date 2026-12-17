@@ -659,3 +659,31 @@ model MarketingSeoSnapshot {
 
   @@index([status, weekKey])
 }
+
+model BusinessLifecycleTracking {
+  id                   String   @id
+  startedAt            DateTime @default(now())
+  clerkFirstVerifiedAt DateTime?
+  clerkLastVerifiedAt  DateTime?
+}
+
+model BusinessRoleState {
+  role      String
+  profileId String
+  linked    Boolean
+  updatedAt DateTime @default(now())
+
+  @@id([role, profileId])
+}
+
+model BusinessLifecycleEvent {
+  id         BigInt   @id @default(autoincrement())
+  role       String
+  profileId  String
+  kind       String
+  source     String
+  occurredAt DateTime @default(now())
+
+  @@index([occurredAt, role, kind])
+  @@index([role, profileId])
+}

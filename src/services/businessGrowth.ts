@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { getLifecycleOverview } from "./businessLifecycle";
 
 const TIME_ZONE = "Europe/Amsterdam";
 const MONTH_COUNTS = [3, 6, 12] as const;
@@ -95,10 +96,7 @@ export async function getBusinessGrowthOverview(
                     status: row.subscriptionStatus, count: row._count._all })),
                 paymentVerification: "NOT_RECONCILED" as const
             },
-            lifecycle: {
-                exactRegistrations: null, departedAccounts: null, netGrowth: null,
-                paidChurn: null, trialConversion: null, curatorActivity: null
-            },
+            lifecycle: await getLifecycleOverview(tx, periods, now),
             coverage: {
                 linkedProfilesAreCurrentRecords: true,
                 testRecordsSeparatelyIdentified: false,
