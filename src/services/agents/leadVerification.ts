@@ -52,9 +52,9 @@ export function createLeadVerification(
                 throw new Error("BRAVE_RESEARCH_ONLY");
             }
 
+            const existingRelationship = ["CONTACTED", "FOLLOW_UP_DUE", "REPLIED"].includes(lead.status);
             if (
-                !["PENDING_REVIEW", "VERIFIED", "READY_FOR_OUTREACH"]
-                    .includes(lead.status) ||
+                (!["PENDING_REVIEW", "VERIFIED", "READY_FOR_OUTREACH"].includes(lead.status) && !existingRelationship) ||
                 lead.outreachAllowed
             ) {
                 throw new Error(
@@ -121,7 +121,7 @@ export function createLeadVerification(
 
                     status = input.step === "REJECT"
                         ? "DO_NOT_CONTACT"
-                        : "PENDING_REVIEW";
+                        : existingRelationship ? lead.status : "PENDING_REVIEW";
                     break;
 
                 case "IDENTITY":
@@ -167,7 +167,7 @@ export function createLeadVerification(
                     }
 
                     consentVerified = true;
-                    status = "VERIFIED";
+                    if (!existingRelationship) status = "VERIFIED";
                     break;
 
                 case "FOUNDER_APPROVAL":

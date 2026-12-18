@@ -1,3 +1,4 @@
+import { getFounderPreparation } from "../services/agents/commercialPreparation";
 import { createMarketingPublication } from "../services/agents/marketingPublication";
 import { getMarketingSeoOverview } from "../services/agents/marketingSeo";
 import { getBusinessGrowthOverview, parseGrowthMonthCount } from "../services/businessGrowth";
@@ -146,6 +147,18 @@ router.get("/agents/overview", async (_req, res) => {
     }
 });
 
+router.get("/agents/preparation", async (_req, res) => {
+    const founderId = process.env.BUSINESS_MAIL_FOUNDER_USER_ID;
+    if (!founderId || res.locals.adminUserId !== founderId) {
+        return res.status(403).json({ error: "FOUNDER_ACCESS_REQUIRED" });
+    }
+    try {
+        return res.json({ ok: true, ...(await getFounderPreparation(prisma)) });
+    } catch (error) {
+        return handleError(res, error);
+    }
+});
+
 router.get("/agents/leads", async (req, res) => {
     try {
         const paging = pagination(req);
@@ -160,12 +173,15 @@ router.get("/agents/leads", async (req, res) => {
             ? req.query.q.trim().slice(0, 200)
             : "";
 
-        const where = search ? {
-            name: {
-                contains: search,
-                mode: "insensitive" as const
-            }
-        } : {};
+        const scope = req.query.scope;
+        if (scope !== undefined && !["all", "commercial", "research"].includes(String(scope))) {
+            return res.status(400).json({ error: "INVALID_LEAD_SCOPE" });
+        }
+        const where = {
+            ...(search ? { name: { contains: search, mode: "insensitive" as const } } : {}),
+            ...(scope === "commercial" ? { sourceType: { in: ["MANUAL", "FIRST_PARTY"] } } :
+                scope === "research" ? { sourceType: "BRAVE_STORAGE_RIGHTS" } : {})
+        };
 
         const [leads, total] = await Promise.all([
             prisma.agentLead.findMany({

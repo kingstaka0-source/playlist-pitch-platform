@@ -2,6 +2,7 @@ import * as nodemailer from "nodemailer";
 import type SMTPTransport from "nodemailer/lib/smtp-transport";
 import { randomUUID } from "crypto";
 import { Prisma, PrismaClient } from "@prisma/client";
+import { assertPreparedDraftCurrent } from "./agents/commercialPreparation";
 import { serializeBusinessDraft } from "./businessEmailDrafts";
 import { normalizeCommercialEmail } from "./agents/commercialContactMemory";
 
@@ -176,6 +177,8 @@ export function createBusinessEmailSender(prisma: PrismaClient) {
       } else {
         throw new Error("INVALID_BUSINESS_EMAIL_KIND");
       }
+
+      await assertPreparedDraftCurrent(tx, draft, lead);
 
       const now = new Date();
       const messageId = `<${randomUUID()}@tunereach.app>`;

@@ -57,6 +57,11 @@ export function classifyCandidate(
         "soundplate.com",
         "submitlink.io",
         "playlistpartner.com",
+        "playlistlookup.com",
+        "playlistpilot.com",
+        "playlistpilot.io",
+        "playlistpilot.app",
+        "imusician.pro",
         "spotify.com",
         "apple.com",
         "amazon.com",
@@ -75,10 +80,22 @@ export function classifyCandidate(
     const name = item.title
         .replace(/<[^>]*>/g, "")
         .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, 200);
+        .trim();
 
-    if (!name || url.href.length > 500) return null;
+    // A search result is a research reference, not a verified person or organisation.
+    // Prefer specific pages over generic indexes and query-shaped SEO titles.
+    if (!name || name.length > 160 || url.href.length > 500) return null;
+
+    const path = url.pathname.toLowerCase();
+    if (/(?:^|\/)(?:category|categories|tag|tags|archive|archives|search|author|authors|page)(?:\/|$)/.test(path)) {
+        return null;
+    }
+    if (/\b(?:archives|directory|directories|list of|top \d+|best \d+|find \d+|curator database|curators with contact info|playlist pitching service|playlist pitching platform)\b/i.test(name)) {
+        return null;
+    }
+    if (/^(?:singles|albums|releases|new music|news|home|artists|playlists)\s*(?:[|–—-]|$)/i.test(name)) {
+        return null;
+    }
 
     const text = `${name} ${item.description || ""}`.toLowerCase();
 
@@ -131,13 +148,14 @@ switch (research.leadType) {
     case "CURATOR":
         if (
             partnerSignal.test(text) ||
-            !curatorSignal.test(text)
+            !curatorSignal.test(text) ||
+            /\b(?:find (?:[a-z&-]+ ){0,5}playlist curators|find (?:spotify )?curators|playlist directories|curator lists|curator contacts|pitching (?:tool|service|platform)|music distribution)\b/i.test(text)
         ) {
             return null;
         }
 
         leadType = "CURATOR";
-        priority = "HIGH";
+        priority = "MEDIUM";
         break;
 
     case "PARTNER":
@@ -176,6 +194,7 @@ export function createLeadResearcher(prisma: PrismaClient) {
             candidatesRegistered: 0,
             candidatesVerified: 0,
             duplicatesSkipped: 0,
+            filteredOut: 0,
             failedRequests: 0,
             emailsSent: 0,
             estimatedCostUsd: 0
@@ -260,11 +279,15 @@ for (const research of queries) {
                 let found = 0;
                 let registered = 0;
                 let duplicates = 0;
+                let filteredOut = 0;
 
                 for (const item of results) {
                     const candidate = classifyCandidate(item, research);
 
-                    if (!candidate) continue;
+                    if (!candidate) {
+                        filteredOut++;
+                        continue;
+                    }
 
                     const identityKey =
                         "brave:" +
@@ -272,12 +295,18 @@ for (const research of queries) {
                         ":" +
                         candidate.identityKey.toLowerCase();
 
-                    if (seen.has(identityKey)) {
+                    // A publication can appear as several article URLs in one search run.
+                    // Group partner references by exact website host for this run only.
+                    const partnerKey = candidate.leadType === "PARTNER"
+                        ? "partner-host:" + new URL(candidate.sourceUrl).hostname.toLowerCase().replace(/^www\./, "")
+                        : null;
+                    if (seen.has(identityKey) || (partnerKey && seen.has(partnerKey))) {
                         duplicates++;
                         continue;
                     }
 
                     seen.add(identityKey);
+                    if (partnerKey) seen.add(partnerKey);
                     found++;
 
                     const result = await tx.agentLead.createMany({
@@ -312,7 +341,8 @@ for (const research of queries) {
                         databaseWrites: 2 + registered,
                         report: {
                             candidatesRegistered: registered,
-                            duplicatesSkipped: duplicates
+                            duplicatesSkipped: duplicates,
+                            filteredOut
                         }
                     }
                 });
@@ -321,7 +351,7 @@ for (const research of queries) {
                     throw new Error("RESEARCH_RESERVATION_NOT_ACTIVE");
                 }
 
-                return { found, registered, duplicates };
+                return { found, registered, duplicates, filteredOut };
             }, {
                 timeout: 30000
             }).catch(async () => {
@@ -342,6 +372,7 @@ for (const research of queries) {
             report.candidatesFound += requestReport.found;
             report.candidatesRegistered += requestReport.registered;
             report.duplicatesSkipped += requestReport.duplicates;
+            report.filteredOut += requestReport.filteredOut;
         }
 
         return report;

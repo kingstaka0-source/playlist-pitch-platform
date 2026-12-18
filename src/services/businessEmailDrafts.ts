@@ -1,4 +1,5 @@
 import type { BusinessEmailDraft, PrismaClient } from "@prisma/client";
+import { isAgentPreparedDraft } from "./agents/commercialPreparationRules";
 import { readBusinessMessage } from "./businessMailbox";
 import { normalizeCommercialEmail } from "./agents/commercialContactMemory";
 
@@ -58,6 +59,7 @@ export function serializeBusinessDraft(draft: BusinessEmailDraft) {
     replyToMailboxUid:
       draft.replyToMailboxUid?.toString() ?? null,
     automaticSending: false,
+    agentPrepared: isAgentPreparedDraft(draft.id),
   };
 }
 
@@ -110,7 +112,7 @@ export function createBusinessEmailDrafts(prisma: PrismaClient) {
     }
 
     const drafts = await prisma.businessEmailDraft.findMany({
-      where: { createdBy: founderId },
+      where: { createdBy: founderId, status: { not: "DISMISSED" } },
       orderBy: { updatedAt: "desc" },
       take: 100,
     });
@@ -127,6 +129,7 @@ export function createBusinessEmailDrafts(prisma: PrismaClient) {
       where: {
         id,
         createdBy: founderId,
+        status: { not: "DISMISSED" },
       },
     });
 
@@ -149,6 +152,15 @@ export function createBusinessEmailDrafts(prisma: PrismaClient) {
     const data = validateDraft(input);
 
     return prisma.$transaction(async tx => {
+      if (isAgentPreparedDraft(id)) {
+        const original = await tx.businessEmailDraft.findFirst({
+          where: { id, createdBy: founderId, status: "DRAFT" },
+          select: { leadId: true, recipient: true },
+        });
+        if (!original || original.leadId !== data.leadId || original.recipient !== data.recipient) {
+          throw new Error("AGENT_PREPARED_DRAFT_CONTACT_LOCKED");
+        }
+      }
       if (data.leadId) {
         const lead = await tx.agentLead.findUnique({
           where: { id: data.leadId },
@@ -199,14 +211,15 @@ export function createBusinessEmailDrafts(prisma: PrismaClient) {
       throw new Error("FOUNDER_ACCESS_REQUIRED");
     }
 
-    const result = await prisma.businessEmailDraft.deleteMany({
-      where: {
-        id,
-        createdBy: founderId,
-        status: "DRAFT",
-        sendStartedAt: null,
-      },
-    });
+    const where = { id, createdBy: founderId, status: "DRAFT", sendStartedAt: null };
+    // Retain a minimal dismissal receipt to prevent regeneration of a rejected agent proposal.
+    // The draft's text and recipient are removed; the receipt is not a sendable draft.
+    const result = isAgentPreparedDraft(id)
+      ? await prisma.businessEmailDraft.updateMany({
+          where,
+          data: { status: "DISMISSED", subject: "", body: "", recipient: "", leadId: null },
+        })
+      : await prisma.businessEmailDraft.deleteMany({ where });
 
     if (result.count !== 1) {
       throw new Error("BUSINESS_DRAFT_NOT_DELETABLE");

@@ -2,6 +2,7 @@ import { assertSafeAgentDatabase } from "../services/agents/agentDatabaseGuard";
 import { createAgentTaskScheduler } from "../services/agents/agentTaskScheduler";
 import { createAgentTaskProcessor } from "../services/agents/agentTaskProcessor";
 import "dotenv/config";
+import { prepareCommercialDrafts } from "../services/agents/commercialPreparation";
 import { createSalesMailboxReview } from "../services/agents/salesMailboxReview";
 import { PrismaClient } from "@prisma/client";
 import { createAgentMemory } from "../services/agents/agentMemory";
@@ -78,6 +79,17 @@ async function main() {
             JSON.stringify(mailboxReport)
         );
 
+        const commercialPreparationReport = await prepareCommercialDrafts(
+            prisma, mailboxReport.status === "COMPLETED"
+        ).catch(() => {
+            console.warn("COMMERCIAL PREPARATION: Assessment unavailable.");
+            return { status: "FAILED", assessed: null, draftsCreated: null, databaseWrites: 0, emailsSent: 0, apiRequests: 0 };
+        });
+        if (commercialPreparationReport.emailsSent !== 0 || commercialPreparationReport.apiRequests !== 0) {
+            throw new Error("COMMERCIAL_PREPARATION_SAFETY_CHECK_FAILED");
+        }
+        console.log("COMMERCIAL PREPARATION REPORT", JSON.stringify(commercialPreparationReport));
+
         // Independent, opt-in Google read-only collector. Never changes the draft agent safety counters.
         const seoReport = await collectWeeklyMarketingSeo(prisma).catch(() => {
             console.warn("SEO INTELLIGENCE: Collection unavailable.");
@@ -140,12 +152,12 @@ async function main() {
             where: { id: run.id },
             data: {
                 status: "COMPLETED",
-                report: JSON.parse(JSON.stringify({ ...plan, scheduleReport, taskReport, mailboxReport, researchReport, marketingReport, seoReport })),
+                report: JSON.parse(JSON.stringify({ ...plan, scheduleReport, taskReport, mailboxReport, researchReport, marketingReport, seoReport, commercialPreparationReport })),
                 completedAt: new Date(),
                 apiRequests: 0,
                 candidatesFound: 0,
                 candidatesVerified: 0,
-                databaseWrites: 2 + scheduleReport.created + scheduleReport.recovered + taskReport.claimed * 2 + mailboxReport.databaseWrites,
+                databaseWrites: 2 + scheduleReport.created + scheduleReport.recovered + taskReport.claimed * 2 + mailboxReport.databaseWrites + commercialPreparationReport.databaseWrites,
                 emailsSent: 0,
                 estimatedCostUsd: 0
             }
