@@ -1,3 +1,4 @@
+import { getAcquisitionFunnel } from "../services/acquisitionFunnel";
 import { getCuratorIntelligence } from "../services/curatorIntelligence";
 import { getRevenueIntelligence } from "../services/revenueIntelligence";
 import { getFounderPreparation } from "../services/agents/commercialPreparation";
@@ -49,6 +50,19 @@ router.get("/business/curators", async (_req, res) => {
         return res.json(await getCuratorIntelligence(prisma));
     } catch {
         return res.status(503).json({ ok: false, error: "CURATOR_INTELLIGENCE_UNAVAILABLE" });
+    }
+});
+
+router.get("/business/acquisition", async (_req, res) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    const founderId = process.env.BUSINESS_MAIL_FOUNDER_USER_ID;
+    if (!founderId || !hasMarketingFounderAccess(res)) {
+        return res.status(403).json({ error: "FOUNDER_ACCESS_REQUIRED" });
+    }
+    try {
+        return res.json(await getAcquisitionFunnel(prisma, founderId));
+    } catch {
+        return res.status(503).json({ ok: false, error: "ACQUISITION_FUNNEL_UNAVAILABLE" });
     }
 });
 
