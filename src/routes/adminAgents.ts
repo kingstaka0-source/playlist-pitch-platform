@@ -1,3 +1,4 @@
+import { getRevenueIntelligence } from "../services/revenueIntelligence";
 import { getFounderPreparation } from "../services/agents/commercialPreparation";
 import { createMarketingPublication } from "../services/agents/marketingPublication";
 import { getMarketingSeoOverview } from "../services/agents/marketingSeo";
@@ -32,6 +33,14 @@ router.use(requireAdmin);
 router.use((_req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
     next();
+});
+
+router.get("/business/revenue", async (_req, res) => {
+    try {
+        return res.json(await getRevenueIntelligence());
+    } catch {
+        return res.status(503).json({ ok: false, error: "REVENUE_INTELLIGENCE_UNAVAILABLE" });
+    }
 });
 
 router.get("/access", (_req, res) => {
