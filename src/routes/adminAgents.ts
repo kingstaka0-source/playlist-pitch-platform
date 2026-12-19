@@ -1,3 +1,4 @@
+import { getCuratorIntelligence } from "../services/curatorIntelligence";
 import { getRevenueIntelligence } from "../services/revenueIntelligence";
 import { getFounderPreparation } from "../services/agents/commercialPreparation";
 import { createMarketingPublication } from "../services/agents/marketingPublication";
@@ -40,6 +41,14 @@ router.get("/business/revenue", async (_req, res) => {
         return res.json(await getRevenueIntelligence());
     } catch {
         return res.status(503).json({ ok: false, error: "REVENUE_INTELLIGENCE_UNAVAILABLE" });
+    }
+});
+
+router.get("/business/curators", async (_req, res) => {
+    try {
+        return res.json(await getCuratorIntelligence(prisma));
+    } catch {
+        return res.status(503).json({ ok: false, error: "CURATOR_INTELLIGENCE_UNAVAILABLE" });
     }
 });
 
