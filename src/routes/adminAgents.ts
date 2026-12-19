@@ -1,3 +1,4 @@
+import { getSystemHealth } from "../services/systemHealth";
 import { getAcquisitionFunnel } from "../services/acquisitionFunnel";
 import { getCuratorIntelligence } from "../services/curatorIntelligence";
 import { getRevenueIntelligence } from "../services/revenueIntelligence";
@@ -63,6 +64,18 @@ router.get("/business/acquisition", async (_req, res) => {
         return res.json(await getAcquisitionFunnel(prisma, founderId));
     } catch {
         return res.status(503).json({ ok: false, error: "ACQUISITION_FUNNEL_UNAVAILABLE" });
+    }
+});
+
+router.get("/system/health", async (_req, res) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    if (!hasMarketingFounderAccess(res)) {
+        return res.status(403).json({ error: "FOUNDER_ACCESS_REQUIRED" });
+    }
+    try {
+        return res.json(await getSystemHealth(prisma));
+    } catch {
+        return res.status(503).json({ ok: false, error: "SYSTEM_HEALTH_UNAVAILABLE" });
     }
 });
 
