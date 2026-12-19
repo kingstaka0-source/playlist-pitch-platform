@@ -609,6 +609,30 @@ model MarketingDraft {
   @@index([audience, planDate])
 }
 
+model MarketingSocialPublication {
+  id                 String   @id @default(cuid())
+  draftId            String
+  sourceRevision     Int
+  audience           String
+  contentType        String
+  headline           String
+  assetKey           String
+  channel            String
+  campaignUrl        String
+  postUrl            String   @unique
+  publishedAt        DateTime
+  recordedBy         String
+  recordedAt         DateTime @default(now())
+  reach              Int?
+  linkClicks         Int?
+  metricsRecordedAt DateTime?
+  metricsRecordedBy String?
+
+  // Retain founder-recorded evidence even if the source draft is later removed.
+  @@unique([draftId, channel])
+  @@index([recordedAt])
+}
+
 model MarketingAsset {
   key               String    @id
   audience          String

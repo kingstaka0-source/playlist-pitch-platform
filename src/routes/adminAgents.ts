@@ -1,3 +1,4 @@
+import { listSocialCampaigns, parseSocialQuery, recordSocialPublication, recordSocialMetrics } from "../services/socialCampaigns";
 import { getSystemHealth } from "../services/systemHealth";
 import { getAcquisitionFunnel } from "../services/acquisitionFunnel";
 import { getCuratorIntelligence } from "../services/curatorIntelligence";
@@ -832,6 +833,46 @@ router.get("/agents/marketing/seo", async (_req, res) => {
         return res.status(503).json({ error: "SEO_OVERVIEW_UNAVAILABLE" });
     }
 });
+
+function handleSocialCampaignError(res: Response, error: unknown) {
+    const message = error instanceof Error ? error.message : "";
+    const known: Record<string, number> = {
+        INVALID_SOCIAL_INPUT: 400, INVALID_SOCIAL_URL: 400, INVALID_SOCIAL_POST_LINK: 400,
+        INVALID_SOCIAL_METRICS: 400, SOCIAL_DRAFT_NOT_FOUND: 404, SOCIAL_RECORD_NOT_FOUND: 404,
+        SOCIAL_REVISION_CONFLICT: 409, SOCIAL_DRAFT_NOT_READY: 409, SOCIAL_ALREADY_RECORDED: 409,
+        SOCIAL_METRICS_CONFLICT: 409
+    };
+    if (Object.prototype.hasOwnProperty.call(known,message)) return res.status(known[message]).json({ok:false,error:message});
+    if (error && typeof error === "object" && "code" in error) {
+        if (error.code === "P2002") return res.status(409).json({ok:false,error:"SOCIAL_ALREADY_RECORDED"});
+        if (error.code === "P2034") return res.status(409).json({ok:false,error:"SOCIAL_CONFLICT_REFRESH"});
+    }
+    return res.status(503).json({ok:false,error:"SOCIAL_CAMPAIGNS_UNAVAILABLE"});
+}
+
+router.get("/agents/marketing/social", async (req, res) => {
+    if (!hasMarketingFounderAccess(res)) return res.status(403).json({ok:false,error:"FOUNDER_ACCESS_REQUIRED"});
+    try {
+        return res.json(await listSocialCampaigns(prisma,res.locals.adminUserId,parseSocialQuery(req.query)));
+    } catch (error) { return handleSocialCampaignError(res,error); }
+});
+
+router.post("/agents/marketing/social/drafts/:id/record", async (req,res) => {
+    if (!hasMarketingFounderAccess(res)) return res.status(403).json({ok:false,error:"FOUNDER_ACCESS_REQUIRED"});
+    try {
+        const record = await recordSocialPublication(prisma,res.locals.adminUserId,String(req.params.id),req.body);
+        return res.status(201).json({ok:true,record,automaticPublishing:false});
+    } catch (error) { return handleSocialCampaignError(res,error); }
+});
+
+router.post("/agents/marketing/social/records/:id/metrics", async (req,res) => {
+    if (!hasMarketingFounderAccess(res)) return res.status(403).json({ok:false,error:"FOUNDER_ACCESS_REQUIRED"});
+    try {
+        const record = await recordSocialMetrics(prisma,res.locals.adminUserId,String(req.params.id),req.body);
+        return res.json({ok:true,record,providerMetricsConnected:false});
+    } catch (error) { return handleSocialCampaignError(res,error); }
+});
+
 
 router.get("/agents/marketing/drafts", async (req, res) => {
 
