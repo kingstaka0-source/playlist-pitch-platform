@@ -91,7 +91,8 @@ const themes = [
 ] as const;
 
 export function getDailyMarketingPlan(
-    now: Date = new Date()
+    now: Date = new Date(),
+    preference?: { audience: MarketingAudience; contentType: MarketingContentType }
 ): MarketingPlan {
 
     const day = Math.floor(
@@ -102,8 +103,15 @@ export function getDailyMarketingPlan(
         ) / 86400000
     );
 
-    const slot =
+    const defaultSlot =
         ((day % themes.length) + themes.length) % themes.length;
+    const preferredSlots = preference
+        ? themes.map((theme, index) => ({ theme, index })).filter(({ theme }) =>
+            theme.audience === preference.audience && theme.contentType === preference.contentType)
+        : [];
+    const slot = preferredSlots.length
+        ? preferredSlots[((day % preferredSlots.length) + preferredSlots.length) % preferredSlots.length].index
+        : defaultSlot;
 
     const scheduledTheme = themes[slot];
 

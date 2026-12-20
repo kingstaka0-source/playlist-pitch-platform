@@ -6,12 +6,61 @@ import {
     isMarketingAssetReady,
     marketingAssetReadinessSelect
 } from "./marketingAssetService";
+import {
+    GLOBAL_MARKETING_FRAMEWORK_KEY,
+    selectMarketingFramework,
+    applyMarketingFramework
+} from "./marketingFramework";
+
+const safety = {
+    approvalRequired: true,
+    publishingAllowed: false,
+    postsPublished: 0,
+    apiRequests: 0,
+    emailsSent: 0,
+    estimatedCostUsd: 0
+} as const;
 
 export function createMarketingAgent(prisma: PrismaClient) {
 
     async function prepareDailyDraft(now: Date = new Date()) {
 
-        const plan = getDailyMarketingPlan(now);
+        const framework = await prisma.marketingCampaignFramework.findUnique({
+            where: { publicationId: GLOBAL_MARKETING_FRAMEWORK_KEY },
+            select: { annualMessage: true, quarterlySpotlight: true, weeklyFormat: true }
+        });
+        const strategy = selectMarketingFramework(framework, now);
+        const planDate = (framework ? strategy.date : now).toISOString().slice(0, 10);
+
+        if (strategy.reviewOnly) {
+            // A rolling seven-day, consented cohort, not complete website traffic or revenue.
+            // Report via the existing manager run; no draft, approval, post or external request.
+            const start = new Date(now.getTime() - 7 * 86400000);
+            const scope = { consentedAt: { gte: start, lte: now }, expiresAt: { gt: now } };
+            // accountHash is nullable and unique: each non-null value represents one attributed account.
+            // Count in the database, without selecting or grouping private account hashes.
+            const [retainedOptInTokens, verifiedAccountsOnRetainedTokens, recordedPosts, currentDraftsAwaitingReview] =
+                await prisma.$transaction([
+                    prisma.marketingCampaignVisit.count({ where: scope }),
+                    prisma.marketingCampaignVisit.count({ where: { ...scope, accountHash: { not: null } } }),
+                    prisma.marketingSocialPublication.count({
+                        where: { publishedAt: { gte: start, lte: now }, recordedAt: { lte: now } }
+                    }),
+                    prisma.marketingDraft.count({ where: { status: "DRAFT" } })
+                ], { isolationLevel: "RepeatableRead" });
+            return {
+                agent: "MARKETING_AGENT", mode: "REVIEW_ONLY", status: "WEEKLY_REVIEW",
+                draftId: null, date: planDate, draftPlanDate: null, articleKey: null,
+                seoSelection: "NOT_APPLICABLE", audience: null, contentType: null, materialStatus: null,
+                strategy: strategy.report,
+                review: { windowStart: start.toISOString(), asOf: now.toISOString(), retainedOptInTokens,
+                    verifiedAccountsOnRetainedTokens, recordedPosts, currentDraftsAwaitingReview,
+                    visitorCoverage: "OPT_IN_TOKENS_ONLY", revenueVerified: false },
+                ...safety
+            };
+        }
+
+        const plan = applyMarketingFramework(getDailyMarketingPlan(framework ? strategy.date : now, strategy.preference), strategy);
         let article = getMarketingArticle(plan);
         let seoSelection = "ROTATION";
         if (plan.contentType === "SEO_ARTICLE" && process.env.AGENT_SEO_ENABLED === "true") {
@@ -27,11 +76,27 @@ export function createMarketingAgent(prisma: PrismaClient) {
             }
         }
 
-        const generationKey = article
-            ? `seo:${article.key}`
-            : `daily:${plan.date}`;
+        const generationKey = article ? `seo:${article.key}` : `daily:${plan.date}`;
 
         return prisma.$transaction(async tx => {
+
+            // Changing the weekly plan must not create another draft on a day already covered.
+            // Serialize overlapping runs; a conflicting transaction may safely retry next run.
+            const existingToday = await tx.marketingDraft.findFirst({
+                where: { planDate: plan.date },
+                orderBy: [{ createdAt: "asc" }, { id: "asc" }]
+            });
+            if (existingToday) {
+                return {
+                    agent: "MARKETING_AGENT", mode: "DRAFT_ONLY", status: "ALREADY_EXISTS",
+                    draftId: existingToday.id, date: plan.date, draftPlanDate: existingToday.planDate,
+                    articleKey: existingToday.generationKey.startsWith("seo:") ? existingToday.generationKey.slice(4) : null,
+                    seoSelection: "EXISTING_DRAFT", audience: existingToday.audience,
+                    contentType: existingToday.contentType, materialStatus: existingToday.materialStatus,
+                    strategy: { ...strategy.report, frameworkStatus: "EXISTING_DRAFT_UNCHANGED" },
+                    ...safety
+                };
+            }
 
             const asset = plan.assetKey
                 ? await tx.marketingAsset.findUnique({
@@ -39,7 +104,6 @@ export function createMarketingAgent(prisma: PrismaClient) {
                     select: marketingAssetReadinessSelect
                 })
                 : null;
-
             const assetReady = isMarketingAssetReady(asset, plan);
 
             const result = await tx.marketingDraft.createMany({
@@ -68,16 +132,11 @@ export function createMarketingAgent(prisma: PrismaClient) {
                 skipDuplicates: true
             });
 
-            const draft = await tx.marketingDraft.findUniqueOrThrow({
-                where: { generationKey }
-            });
-
+            const draft = await tx.marketingDraft.findUniqueOrThrow({ where: { generationKey } });
             const report = {
                 agent: "MARKETING_AGENT",
                 mode: "DRAFT_ONLY",
-                status: result.count === 1
-                    ? "CREATED"
-                    : "ALREADY_EXISTS",
+                status: result.count === 1 ? "CREATED" : "ALREADY_EXISTS",
                 draftId: draft.id,
                 date: plan.date,
                 draftPlanDate: draft.planDate,
@@ -86,16 +145,11 @@ export function createMarketingAgent(prisma: PrismaClient) {
                 audience: draft.audience,
                 contentType: draft.contentType,
                 materialStatus: draft.materialStatus,
-                approvalRequired: true,
-                publishingAllowed: false,
-                postsPublished: 0,
-                apiRequests: 0,
-                emailsSent: 0,
-                estimatedCostUsd: 0
+                strategy: result.count === 1 ? strategy.report : { ...strategy.report, frameworkStatus: "EXISTING_DRAFT_UNCHANGED" },
+                ...safety
             };
 
             if (result.count === 1) {
-
                 await tx.agentRun.create({
                     data: {
                         agent: "MARKETING_AGENT",
@@ -112,11 +166,8 @@ export function createMarketingAgent(prisma: PrismaClient) {
             }
 
             return report;
-
-        });
+        }, { isolationLevel: "Serializable" });
     }
 
-    return {
-        prepareDailyDraft
-    };
+    return { prepareDailyDraft };
 }
