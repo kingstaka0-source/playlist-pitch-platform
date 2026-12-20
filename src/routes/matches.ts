@@ -1,6 +1,9 @@
 import { Router } from "express";
 import { prisma } from "../db";
 import { computeMatches } from "../matching";
+import { Prisma } from "@prisma/client";
+import { enqueueMatchJob } from "../matchQueue";
+import { hasMatchableAudioFeatures, parseTrackGenres } from "../lib/trackGenres";
 
 export const matches = Router();
 
@@ -78,6 +81,49 @@ function safeCuratorWebsiteUrl(value: string | null | undefined): string | null 
     return null;
   }
 }
+
+// Save user-confirmed track genres and queue matching without calling Spotify.
+matches.post("/matches/queue", async (req, res) => {
+  try {
+    const artistId = String(res.locals?.artist?.id || "").trim();
+    if (!artistId) return res.status(401).json({ error: "UNAUTHORIZED" });
+    const trackId = typeof req.body?.trackId === "string" ? req.body.trackId.trim() : "";
+    if (!trackId) return res.status(400).json({ error: "TRACK_ID_REQUIRED", message: "Select a track first." });
+    const provided = req.body?.genres !== undefined;
+    const requested = provided ? parseTrackGenres(req.body.genres) : null;
+    if (provided && !requested) {
+      return res.status(400).json({ error: "INVALID_GENRES", message: "Enter up to 10 genres, each at most 48 characters." });
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const track = await tx.track.findFirst({ where: { id: trackId, artistId }, select: { id: true, genres: true, audioFeatures: true } });
+      if (!track) return { kind: "missing" as const };
+      const genres = requested ?? track.genres;
+      if (!genres.some((genre) => genre.trim()) && !hasMatchableAudioFeatures(track.audioFeatures)) {
+        return { kind: "needs_genres" as const };
+      }
+      const active = await tx.matchJob.findFirst({
+        where: { trackId, artistId, status: { in: ["QUEUED", "RUNNING"] } },
+        select: { id: true },
+      });
+      if (active) return { kind: "busy" as const };
+      if (requested) {
+        await tx.track.update({ where: { id: track.id }, data: { genres: requested } });
+      }
+      const matchJob = await enqueueMatchJob(track.id, artistId, tx);
+      return { kind: "queued" as const, matchJob, genres };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+    if (result.kind === "missing") return res.status(404).json({ error: "TRACK_NOT_FOUND" });
+    if (result.kind === "needs_genres") return res.status(422).json({ error: "GENRES_REQUIRED", message: "Add at least one track genre to find relevant playlists." });
+    if (result.kind === "busy") return res.status(409).json({ error: "MATCHING_IN_PROGRESS", message: "Matching is already running. Wait for it to finish, then try again." });
+    return res.json({ ok: true, matchJob: result.matchJob, genres: result.genres });
+  } catch (error: any) {
+    if (error?.code === "P2034") return res.status(409).json({ error: "MATCHING_CONFLICT", message: "Another update is in progress. Please try again." });
+    console.error("MATCH QUEUE ERROR", error?.message ?? error);
+    return res.status(500).json({ error: "MATCH_QUEUE_FAILED", message: "Unable to save genres and start matching." });
+  }
+});
 
 matches.post("/matches/run", async (req, res) => {
   try {

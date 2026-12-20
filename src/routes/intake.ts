@@ -4,6 +4,7 @@ import { extractSpotifyTrackId } from "../spotifyTrackId";
 import { getTrackMeta, getTrackAudioFeatures } from "../spotify";
 import { getSpotifyAppAccessToken } from "../spotifyAppClient";
 import { enqueueMatchJob } from "../matchQueue";
+import { hasMatchableAudioFeatures, parseTrackGenres } from "../lib/trackGenres";
 
 
 
@@ -149,27 +150,9 @@ const canAutoMatch = true;
       });
     }
 
-    const inferredGenres = artists.flatMap((name: string) => {
-  const n = name.toLowerCase();
-
-  if (n.includes("kes")) return ["soca", "dancehall", "caribbean"];
-  if (n.includes("snoop") || n.includes("dr. dre") || n.includes("dr dre")) {
-    return ["hiphop", "rap", "g-funk", "west coast"];
-  }
-  if (n.includes("cocoa tea")) return ["reggae", "roots", "dancehall"];
-  if (n.includes("unstoppable force") || n.includes("king staka")) {
-    return ["reggae", "dub", "dancehall"];
-  }
-
-  return [];
-});
-
-console.log("INFERRED TRACK GENRES", {
-  title,
-  artists,
-  inferredGenres,
-});
-
+    // Never infer a track genre from an artist name or a song title.
+    // Spotify tracks usually have no genre field; ask the artist when needed.
+    const inferredGenres = parseTrackGenres(meta?.genres ?? []) ?? [];
     const safeFeatures = features ?? {}; // Prisma Json mag geen null in sommige schemas
 
 const track = await prisma.track.upsert({
@@ -184,8 +167,8 @@ const track = await prisma.track.upsert({
     title,
     artists,
     durationMs,
-    audioFeatures: safeFeatures,
-    genres: inferredGenres,
+    ...(hasMatchableAudioFeatures(features) ? { audioFeatures: safeFeatures } : {}),
+    // Keep saved genres when the track is imported again.
   },
 
   create: {
@@ -202,7 +185,9 @@ const track = await prisma.track.upsert({
 // 🔥 hier direct onder je prisma.track.upsert(...)
 let job: { jobId: string } | null = null;
 
-if (canAutoMatch) {
+const needsGenres = !track.genres.some((genre) => genre.trim()) && !hasMatchableAudioFeatures(track.audioFeatures);
+
+if (canAutoMatch && !needsGenres) {
   job = await enqueueMatchJob(track.id, artistId);
 }
 
@@ -210,7 +195,8 @@ return res.json({
   ok: true,
   track,
   matchJob: job, // { jobId } of null
-  autoMatch: canAutoMatch,
+  needsGenres,
+  autoMatch: canAutoMatch && !needsGenres,
   gated: !canAutoMatch ? "UPGRADE_REQUIRED" : null,
 });
 

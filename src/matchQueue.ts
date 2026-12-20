@@ -27,10 +27,14 @@ export type ClaimedJob = {
   lastError: string | null;
 };
 
-export async function enqueueMatchJob(trackId: string, artistId: string) {
+export async function enqueueMatchJob(
+  trackId: string,
+  artistId: string,
+  db: Pick<Prisma.TransactionClient, "matchJob"> = prisma,
+) {
   const runAt = new Date();
 
-  const existing = await prisma.matchJob.findFirst({
+  const existing = await db.matchJob.findFirst({
     where: {
       trackId,
       status: { in: ["QUEUED", "RUNNING"] as any },
@@ -42,7 +46,7 @@ export async function enqueueMatchJob(trackId: string, artistId: string) {
     return { jobId: existing.id };
   }
 
-  const job = await prisma.matchJob.create({
+  const job = await db.matchJob.create({
     data: {
       status: "QUEUED" as any,
       trackId,

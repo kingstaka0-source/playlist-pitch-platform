@@ -1,7 +1,21 @@
 import { prisma } from "./db";
 import type { TrackVector } from "./types";
+import { hasMatchableAudioFeatures, normalizeGenre } from "./lib/trackGenres";
 
 const GENRE_RELATIONS: Record<string, string[]> = {
+  rnb: ["soul", "neo-soul"],
+  soul: ["rnb", "neo-soul"],
+  "neo-soul": ["soul", "rnb"],
+  house: ["electronic", "edm"],
+  techno: ["electronic", "edm"],
+  electronic: ["house", "techno", "edm", "ambient", "drum and bass"],
+  classical: ["opera"],
+  opera: ["classical"],
+  jazz: ["blues", "soul"],
+  blues: ["jazz", "soul"],
+  rock: ["alternative", "punk", "indie"],
+  "indie-pop": ["indie", "pop"],
+  latin: ["salsa", "bachata", "reggaeton"],
   reggae: [
     "dub",
     "roots",
@@ -83,17 +97,7 @@ function cosine(a: number[], b: number[]) {
   return dot / (na * nb);
 }
 
-const BANNED_PLAYLIST_WORDS = [
-  "bdsm",
-  "submissive",
-  "freaky",
-  "sex",
-  "hardcore",
-  "techno",
-  "house",
-  "opera",
-  "classical",
-];
+const BANNED_PLAYLIST_WORDS = ["bdsm", "submissive", "freaky", "sex"];
 
 const GENERIC_PLAYLIST_PATTERNS = [
   "new music friday",
@@ -112,14 +116,16 @@ const GENERIC_PLAYLIST_PATTERNS = [
   "big hits",
 ];
 
-function containsBannedWord(text: string) {
-  const lower = text.toLowerCase();
-  return BANNED_PLAYLIST_WORDS.some((word) => lower.includes(word));
+function phraseText(text: string) {
+  return ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 }
 
-function normalizeGenre(value: string) {
-  return value.toLowerCase().trim();
+function containsBannedWord(text: string) {
+  const lower = phraseText(text);
+  return BANNED_PLAYLIST_WORDS.some((word) => lower.includes(phraseText(word)));
 }
+
+
 
 function uniqStrings(values: string[]) {
   return [...new Set(values.map((v) => normalizeGenre(v)).filter(Boolean))];
@@ -136,7 +142,7 @@ function getTrackGenres(track: any): string[] {
 }
 
 function inferGenresFromText(text: string): string[] {
-  const lower = text.toLowerCase();
+  const lower = phraseText(text);
   const found: string[] = [];
 
   const rules: Array<[string, string]> = [
@@ -176,22 +182,27 @@ function inferGenresFromText(text: string): string[] {
     ["electronic", "electronic"],
     ["techno", "techno"],
     ["house", "house"],
+    ["jazz", "jazz"], ["blues", "blues"], ["gospel", "gospel"],
+    ["classical", "classical"], ["opera", "opera"], ["folk", "folk"],
+    ["country", "country"], ["metal", "metal"], ["punk", "punk"],
+    ["latin", "latin"], ["reggaeton", "reggaeton"], ["salsa", "salsa"],
+    ["bachata", "bachata"], ["soca", "soca"], ["caribbean", "caribbean"],
+    ["kaseko", "kaseko"], ["kawina", "kawina"], ["funk", "funk"],
+    ["disco", "disco"], ["ambient", "ambient"], ["drum and bass", "drum and bass"],
+    ["drum & bass", "drum and bass"], ["dnb", "drum and bass"], ["lo-fi", "lofi"],
+    ["rhythm and blues", "rnb"], ["r and b", "rnb"],
   ];
 
   for (const [needle, tag] of rules) {
-    if (lower.includes(needle)) found.push(tag);
+    if (lower.includes(phraseText(needle))) found.push(tag);
   }
 
   return uniqStrings(found);
 }
 
 function getTrackGenreProfile(track: any): string[] {
-  const direct = getTrackGenres(track);
-  const text = inferGenresFromText(
-    `${track?.title ?? ""} ${(track?.artists ?? []).join(" ")}`
-  );
-
-  return uniqStrings([...direct, ...text]);
+  // User-confirmed or explicitly provided track metadata only.
+  return uniqStrings(getTrackGenres(track));
 }
 
 function getPlaylistGenreProfile(playlist: any): string[] {
@@ -206,16 +217,7 @@ function getPlaylistGenreProfile(playlist: any): string[] {
 }
 
 function hasRealAudioFeatures(track: any): boolean {
-  const f = track?.audioFeatures;
-
-  if (!f || typeof f !== "object") return false;
-
-  return (
-    Number.isFinite(f.danceability) &&
-    Number.isFinite(f.energy) &&
-    Number.isFinite(f.valence) &&
-    Number.isFinite(f.tempo)
-  );
+  return hasMatchableAudioFeatures(track?.audioFeatures);
 }
 
 function buildTrackVector(track: any): TrackVector {
@@ -337,7 +339,7 @@ function genreAffinityScore(track: any, playlist: any) {
   const trackGenres = getTrackGenreProfile(track);
   const playlistGenres = getPlaylistGenreProfile(playlist);
 
-  if (!trackGenres.length && !playlistGenres.length) {
+  if (!trackGenres.length) {
     return 0;
   }
 
@@ -357,7 +359,7 @@ function genreAffinityScore(track: any, playlist: any) {
       continue;
     }
 
-    const related = GENRE_RELATIONS[tg] || [];
+    const related = Object.prototype.hasOwnProperty.call(GENRE_RELATIONS, tg) ? GENRE_RELATIONS[tg] : [];
 
     for (const pg of playlistGenres) {
       if (related.includes(pg)) {
@@ -518,7 +520,15 @@ function computeFinalScore(track: any, playlist: any, vec: TrackVector) {
   const centroid = hasAudio ? buildPlaylistCentroid(playlist) : null;
   const baseCosine = centroid ? cosine(vec, centroid) : 0;
 
+  const trackGenres = getTrackGenreProfile(track);
+  if (!hasAudio && trackGenres.length === 0) return 0;
+  if (trackGenres.length === 0 && ![playlist.minBpm, playlist.maxBpm, playlist.minEnergy, playlist.maxEnergy].some((value) => typeof value === "number" && Number.isFinite(value))) return 0;
+  const playlistGenres = getPlaylistGenreProfile(playlist);
+  const exactGenre = trackGenres.some((genre) => playlistGenres.includes(genre));
   const genreScore = genreAffinityScore(track, playlist);
+  // One genuine exact genre overlap must carry weight even without audio analysis.
+  // Do not reward contact details alone or lower the global match threshold.
+  const genreOnlyBonus = !hasAudio && exactGenre ? 18 : 0;
 
   const rulePenalty = hasAudio ? penaltyForRules(vec, playlist) : 0;
   const mismatchPenalty = textMismatchPenalty(playlist);
@@ -548,6 +558,7 @@ function computeFinalScore(track: any, playlist: any, vec: TrackVector) {
     20 +
     (hasAudio ? baseCosine * 35 : 0) +
     genreScore +
+    genreOnlyBonus +
     specificity +
     contactability;
 
@@ -599,6 +610,8 @@ export async function computeMatches(trackId: string) {
   });
 
   if (!track) throw new Error("Track not found");
+  // Do not deactivate an existing match set when no musical signal is available.
+  if (!hasRealAudioFeatures(track) && getTrackGenreProfile(track).length === 0) return [];
 
   const vec = buildTrackVector(track);
 
