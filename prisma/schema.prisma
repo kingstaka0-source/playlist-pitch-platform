@@ -609,6 +609,26 @@ model MarketingDraft {
   @@index([audience, planDate])
 }
 
+model MarketingCampaignVisit {
+  tokenHash      String    @id
+  publicationId  String
+  consentedAt    DateTime
+  expiresAt      DateTime
+  accountHash    String?   @unique
+  registeredAt   DateTime?
+
+  @@index([publicationId, consentedAt])
+  @@index([expiresAt])
+}
+
+model MarketingCampaignFramework {
+  publicationId      String   @id
+  annualMessage      String
+  quarterlySpotlight String
+  weeklyFormat       String
+  updatedAt          DateTime @updatedAt
+}
+
 model MarketingSocialPublication {
   id                 String   @id @default(cuid())
   draftId            String

@@ -1,4 +1,5 @@
 import { listSocialCampaigns, parseSocialQuery, recordSocialPublication, recordSocialMetrics } from "../services/socialCampaigns";
+import { publicationAttribution, saveFramework } from "../services/campaignAttribution";
 import { getSystemHealth } from "../services/systemHealth";
 import { getAcquisitionFunnel } from "../services/acquisitionFunnel";
 import { getCuratorIntelligence } from "../services/curatorIntelligence";
@@ -873,6 +874,35 @@ router.post("/agents/marketing/social/records/:id/metrics", async (req,res) => {
     } catch (error) { return handleSocialCampaignError(res,error); }
 });
 
+
+router.get("/agents/marketing/social/attribution",async(req,res)=>{
+    if(!hasMarketingFounderAccess(res))return res.status(403).json({error:"FOUNDER_ACCESS_REQUIRED"});
+    try{return res.json(await publicationAttribution(prisma,null));}
+    catch(error){return res.status(error instanceof Error&&error.message==="ATTRIBUTION_PUBLICATION_NOT_FOUND"?404:503).json({error:"ATTRIBUTION_UNAVAILABLE"});}
+});
+router.post("/agents/marketing/social/framework",async(req,res)=>{
+    if(!hasMarketingFounderAccess(res))return res.status(403).json({error:"FOUNDER_ACCESS_REQUIRED"});
+    try{return res.json({ok:true,framework:await saveFramework(prisma,null,req.body)});}
+    catch(error){
+        const code=error instanceof Error?error.message:"";
+        return res.status(code==="INVALID_FRAMEWORK_INPUT"||code==="INVALID_ATTRIBUTION_INPUT"?400:code==="ATTRIBUTION_PUBLICATION_NOT_FOUND"?404:503).json({error:"FRAMEWORK_NOT_SAVED"});
+    }
+});
+
+
+router.get("/agents/marketing/social/records/:id/attribution",async(req,res)=>{
+    if(!hasMarketingFounderAccess(res))return res.status(403).json({error:"FOUNDER_ACCESS_REQUIRED"});
+    try{return res.json(await publicationAttribution(prisma,String(req.params.id)));}
+    catch(error){return res.status(error instanceof Error&&error.message==="ATTRIBUTION_PUBLICATION_NOT_FOUND"?404:503).json({error:"ATTRIBUTION_UNAVAILABLE"});}
+});
+router.post("/agents/marketing/social/records/:id/framework",async(req,res)=>{
+    if(!hasMarketingFounderAccess(res))return res.status(403).json({error:"FOUNDER_ACCESS_REQUIRED"});
+    try{return res.json({ok:true,framework:await saveFramework(prisma,String(req.params.id),req.body)});}
+    catch(error){
+        const code=error instanceof Error?error.message:"";
+        return res.status(code==="INVALID_FRAMEWORK_INPUT"||code==="INVALID_ATTRIBUTION_INPUT"?400:code==="ATTRIBUTION_PUBLICATION_NOT_FOUND"?404:503).json({error:"FRAMEWORK_NOT_SAVED"});
+    }
+});
 
 router.get("/agents/marketing/drafts", async (req, res) => {
 

@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import { verifyWebhook } from "@clerk/express/webhooks";
 import { createClerkClient } from "@clerk/backend";
 import { prisma } from "../db";
+import { accountHash } from "../services/campaignAttribution";
 
 // Reporting only. Never deletes the local account, changes entitlements, or cancels Stripe.
 export async function clerkLifecycleWebhookHandler(req: Request, res: Response) {
@@ -27,7 +28,8 @@ export async function clerkLifecycleWebhookHandler(req: Request, res: Response) 
         ]);
         // A signed synthetic test event must not mark a real existing identity as gone.
         let confirmed = false;
-        if (artist || curator) {
+        const attribution = await prisma.marketingCampaignVisit.findUnique({ where: { accountHash: accountHash(userId) }, select: { tokenHash: true } });
+        if (artist || curator || attribution) {
             const apiSecret = process.env.CLERK_SECRET_KEY;
             if (!apiSecret) throw new Error("CLERK_API_NOT_CONFIGURED");
             const client = createClerkClient({ secretKey: apiSecret });
@@ -43,6 +45,7 @@ export async function clerkLifecycleWebhookHandler(req: Request, res: Response) 
             // Lock current profile rows before writing state, so repeated delivery or later
             // local unlinking cannot count the same departure twice.
             if (confirmed) {
+                await tx.marketingCampaignVisit.deleteMany({ where: { accountHash: accountHash(userId) } });
                 const artists = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Artist" WHERE "clerkUserId" = ${userId} FOR UPDATE`;
                 const curators = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Curator" WHERE "clerkUserId" = ${userId} FOR UPDATE`;
                 for (const profile of artists) await tx.$queryRaw`SELECT tr_business_role_transition('ARTIST', ${profile.id}, false, 'CLERK_VERIFIED') AS recorded`;
