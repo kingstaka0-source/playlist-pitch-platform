@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { createHash } from "node:crypto";
+import { parseGeneratedReelKey, reelSourcePrefix, reelSource, REEL_REGISTERED_BY, REEL_TOTAL_BYTES } from "./marketingVideoPlan";
 
 import {
     marketingMediaCatalog,
@@ -65,8 +66,15 @@ export function createMarketingAssetService(prisma: PrismaClient) {
                 registered: assets.find(
                     asset => asset.key === definition.key
                 ) ?? null
+            })).concat(assets.flatMap(asset => {
+                const parsed = parseGeneratedReelKey(asset.key);
+                return parsed && asset.registeredBy === REEL_REGISTERED_BY && asset.audience === parsed.audience && asset.contentType === "SHORT_VIDEO"
+                    ? [{key:asset.key,title:`Generated Reel · ${parsed.date}`,audience:parsed.audience,contentType:"SHORT_VIDEO" as const,registered:asset}]
+                    : [];
             })),
             usedBytes,
+            generatedUsedBytes: assets.filter(asset=>asset.registeredBy===REEL_REGISTERED_BY&&parseGeneratedReelKey(asset.key)).reduce((total,asset)=>total+asset.byteLength,0),
+            generatedLimitBytes: REEL_TOTAL_BYTES,
             limitBytes: MARKETING_MEDIA_LIMIT_BYTES,
             fileLimitBytes: MARKETING_FILE_LIMIT_BYTES
         };
@@ -242,9 +250,20 @@ export function createMarketingAssetService(prisma: PrismaClient) {
                 data: { revokedAt: new Date() }
             });
 
+            // All descendants of a revoked source lose their material readiness, including
+            // already approved drafts. This never changes the historical publication record.
+            const descendants = reelSource(key) ? await tx.marketingAsset.findMany({
+                where: { key: { startsWith: reelSourcePrefix(key) }, registeredBy: REEL_REGISTERED_BY },
+                select: { key: true }
+            }) : [];
+            const keys = [key, ...descendants.map(item => item.key)];
+            if (descendants.length) await tx.marketingAsset.updateMany({
+                where: { key: { in: descendants.map(item => item.key) }, revokedAt: null },
+                data: { revokedAt: new Date() }
+            });
             const updated = await tx.marketingDraft.updateMany({
                 where: {
-                    assetKey: key,
+                    assetKey: { in: keys },
                     status: { in: ["DRAFT", "APPROVED"] }
                 },
                 data: {

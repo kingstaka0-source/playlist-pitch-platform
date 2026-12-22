@@ -12,6 +12,9 @@ import {
     applyMarketingFramework
 } from "./marketingFramework";
 
+import { chooseMarketingReel } from "./marketingVideoPlan";
+import { prepareMarketingReel, persistMarketingReel, type Renderer, type VideoStatus } from "./marketingVideoService";
+
 const safety = {
     approvalRequired: true,
     publishingAllowed: false,
@@ -21,7 +24,7 @@ const safety = {
     estimatedCostUsd: 0
 } as const;
 
-export function createMarketingAgent(prisma: PrismaClient) {
+export function createMarketingAgent(prisma: PrismaClient, renderer?: Renderer) {
 
     async function prepareDailyDraft(now: Date = new Date()) {
 
@@ -60,25 +63,37 @@ export function createMarketingAgent(prisma: PrismaClient) {
             };
         }
 
-        const plan = applyMarketingFramework(getDailyMarketingPlan(framework ? strategy.date : now, strategy.preference), strategy);
-        let article = getMarketingArticle(plan);
-        let seoSelection = "ROTATION";
-        if (plan.contentType === "SEO_ARTICLE" && process.env.AGENT_SEO_ENABLED === "true") {
+        const basePlan = applyMarketingFramework(getDailyMarketingPlan(framework ? strategy.date : now, strategy.preference), strategy);
+        let baseArticle = getMarketingArticle(basePlan);
+        let baseSeoSelection = "ROTATION";
+        if (basePlan.contentType === "SEO_ARTICLE" && process.env.AGENT_SEO_ENABLED === "true") {
             const preferred = await getSeoArticlePriorities(prisma, now).catch(() => [] as string[]);
             const existing = await prisma.marketingDraft.findMany({
                 where: { generationKey: { startsWith: "seo:" } },
                 select: { generationKey: true }
             });
             const used = existing.map(draft => draft.generationKey.slice(4));
-            article = getMarketingArticle(plan, { preferredKeys: preferred, usedKeys: used });
-            if (article && preferred.includes(article.key) && !used.includes(article.key)) {
-                seoSelection = "SEARCH_CONSOLE";
+            baseArticle = getMarketingArticle(basePlan, { preferredKeys: preferred, usedKeys: used });
+            if (baseArticle && preferred.includes(baseArticle.key) && !used.includes(baseArticle.key)) {
+                baseSeoSelection = "SEARCH_CONSOLE";
             }
         }
 
-        const generationKey = article ? `seo:${article.key}` : `daily:${plan.date}`;
-
+        const reel = chooseMarketingReel(basePlan, strategy);
+        let videoStatus: VideoStatus = !reel ? "NOT_SCHEDULED" : "DISABLED";
+        let prepared: Awaited<ReturnType<typeof prepareMarketingReel>> | null = null;
+        // Rendering can take seconds. Never hold a database transaction during FFmpeg.
+        if (reel && process.env.AGENT_MARKETING_VIDEO_ENABLED === "true") {
+            const existing = await prisma.marketingDraft.findFirst({ where: { planDate: basePlan.date }, select: { id: true } });
+            if (!existing) {
+                prepared = await prepareMarketingReel(prisma, reel, renderer);
+                videoStatus = prepared.status;
+            } else videoStatus = "EXISTING_DRAFT_UNCHANGED";
+        }
         return prisma.$transaction(async tx => {
+            let plan = basePlan;
+            let article = baseArticle;
+            let seoSelection = baseSeoSelection;
 
             // Changing the weekly plan must not create another draft on a day already covered.
             // Serialize overlapping runs; a conflicting transaction may safely retry next run.
@@ -94,10 +109,21 @@ export function createMarketingAgent(prisma: PrismaClient) {
                     seoSelection: "EXISTING_DRAFT", audience: existingToday.audience,
                     contentType: existingToday.contentType, materialStatus: existingToday.materialStatus,
                     strategy: { ...strategy.report, frameworkStatus: "EXISTING_DRAFT_UNCHANGED" },
+                    video: { status: "EXISTING_DRAFT_UNCHANGED" },
                     ...safety
                 };
             }
 
+            // The final source, capacity and existing draft checks are atomic with the new asset + draft.
+            if (prepared?.status === "RENDERED") {
+                videoStatus = await persistMarketingReel(tx, prepared);
+                if (videoStatus === "READY") {
+                    plan = prepared.reel.plan;
+                    article = null;
+                    seoSelection = "VIDEO_EDITION";
+                }
+            }
+            const generationKey = article ? `seo:${article.key}` : `daily:${plan.date}`;
             const asset = plan.assetKey
                 ? await tx.marketingAsset.findUnique({
                     where: { key: plan.assetKey },
@@ -132,6 +158,7 @@ export function createMarketingAgent(prisma: PrismaClient) {
                 skipDuplicates: true
             });
 
+            if (videoStatus === "READY" && result.count !== 1) throw new Error("VIDEO_DRAFT_CONFLICT");
             const draft = await tx.marketingDraft.findUniqueOrThrow({ where: { generationKey } });
             const report = {
                 agent: "MARKETING_AGENT",
@@ -146,6 +173,7 @@ export function createMarketingAgent(prisma: PrismaClient) {
                 contentType: draft.contentType,
                 materialStatus: draft.materialStatus,
                 strategy: result.count === 1 ? strategy.report : { ...strategy.report, frameworkStatus: "EXISTING_DRAFT_UNCHANGED" },
+                video: { status: videoStatus, sourceKey: videoStatus === "READY" ? reel?.sourceKey : null, bytes: videoStatus === "READY" && prepared?.status === "RENDERED" ? prepared.bytes.length : 0 },
                 ...safety
             };
 
@@ -155,7 +183,7 @@ export function createMarketingAgent(prisma: PrismaClient) {
                         agent: "MARKETING_AGENT",
                         mode: "DRAFT_ONLY",
                         status: "COMPLETED",
-                        databaseWrites: 2,
+                        databaseWrites: videoStatus === "READY" ? 3 : 2,
                         apiRequests: 0,
                         emailsSent: 0,
                         estimatedCostUsd: 0,
