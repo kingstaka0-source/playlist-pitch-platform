@@ -5,7 +5,7 @@ import {pathToFileURL} from "node:url";
 const source=process.argv.includes("--source");
 const root=source?"src/services/agents":"dist/services/agents";
 const load=async file=>{const m=await import(pathToFileURL(resolve(root,file+(source?".ts":".js"))).href);return {...(m.default||{}),...m};};
-const {createMarketingPublisher}=await load("marketingPublishing");
+const {createMarketingPublisher,socialPublishCopy,matchesApprovedSocialPublishCopy}=await load("marketingPublishing");
 const {reclaimGeneratedMedia}=await load("marketingMediaCleanup");
 const {createMarketingReview}=await load("marketingReview");
 const {createMarketingAssetService}=await load("marketingAssetService");
@@ -15,7 +15,9 @@ const {selectMarketingFramework,applyMarketingFramework}=await load("marketingFr
 const {getDailyMarketingPlan}=await load("marketingStrategy");
 const {MARKETING_MEDIA_LIMIT_BYTES}=await load("marketingMediaCatalog");
 const socialMod=await import(pathToFileURL(resolve(source?"src/services/socialCampaigns.ts":"dist/services/socialCampaigns.js")).href);
-const {recordSocialPublication}= {...(socialMod.default||{}),...socialMod};
+const {recordSocialPublication,campaignUrl}= {...(socialMod.default||{}),...socialMod};
+const attributionMod=await import(pathToFileURL(resolve(source?"src/services/campaignAttribution.ts":"dist/services/campaignAttribution.js")).href);
+const {readCampaign}={...(attributionMod.default||{}),...attributionMod};
 const channels=["FACEBOOK","INSTAGRAM"];
 const now=new Date(Date.now()-10*86400000);
 const old=new Date(now.getTime()-10*86400000);
@@ -63,9 +65,30 @@ try {
     const f=fixture();let calls=[];
     const provider={targets:{FACEBOOK:{accountId:"100",label:"TuneReach Facebook"},INSTAGRAM:{accountId:"200",label:"TuneReach Instagram"}},
         publish:async payload=>{assert.equal(f.inTx,false);calls.push(payload);
-            assert.equal(payload.content.length,64);assert.match(payload.caption,/utm_medium=organic_social/);
+            assert.equal(payload.content.length,64);
+            if(payload.channel==="FACEBOOK")assert.match(payload.caption,/utm_medium=organic_social/);
+            else {assert.match(payload.caption,/Get Started Free - Link in bio/);assert.doesNotMatch(payload.caption,/https:\/\//);}
             return {externalId:"post_"+payload.channel,postUrl:payload.channel==="FACEBOOK"?"https://www.facebook.com/tunereach/posts/12345":"https://www.instagram.com/reel/ABC123/",publishedAt:now};
         }};
+    const approved={...definition,revision:2};
+    const fbTrack=campaignUrl(approved,"FACEBOOK"),igTrack=campaignUrl(approved,"INSTAGRAM");
+    const bio=socialPublishCopy(approved,"INSTAGRAM",igTrack);
+    assert.equal(bio.campaignUrl,"https://tunereach.app/?utm_source=instagram&utm_medium=organic_social&utm_campaign=profile_bio");
+    assert.match(bio.caption,/Link in bio/);assert.doesNotMatch(bio.caption,/https:\/\//);
+    const curator={...approved,audience:"CURATOR",destinationUrl:"https://tunereach.app/for-curators",callToAction:"Join as a curator"};
+    const curatorTrack=campaignUrl(curator,"INSTAGRAM"),curatorBio=socialPublishCopy(curator,"INSTAGRAM",curatorTrack);
+    assert.equal(curatorBio.campaignUrl,"https://tunereach.app/for-curators?utm_source=instagram&utm_medium=organic_social&utm_campaign=profile_bio_curators");
+    assert.match(curatorBio.caption,/Join as a curator - Link in bio \(For Curators\)/);
+    assert.equal(socialPublishCopy(approved,"FACEBOOK",fbTrack).campaignUrl,fbTrack);
+    assert.ok(readCampaign(fbTrack));assert.ok(readCampaign(igTrack));
+    assert.equal(readCampaign(bio.campaignUrl),null);assert.equal(readCampaign(curatorBio.campaignUrl),null);
+    const pricing=campaignUrl({...approved,destinationUrl:"https://tunereach.app/pricing"},"INSTAGRAM");
+    assert.equal(socialPublishCopy(approved,"INSTAGRAM",pricing).campaignUrl,pricing);
+    const legacy={campaignUrl:igTrack,caption:[approved.caption,approved.hashtags.join(" "),approved.callToAction+" - "+igTrack].join("\n\n")};
+    assert.ok(matchesApprovedSocialPublishCopy(approved,"INSTAGRAM",igTrack,legacy));
+    assert.ok(matchesApprovedSocialPublishCopy(approved,"INSTAGRAM",igTrack,bio));
+    assert.equal(matchesApprovedSocialPublishCopy(approved,"INSTAGRAM",igTrack,{...bio,caption:"Edited"}),false);
+    assert.equal(matchesApprovedSocialPublishCopy(approved,"INSTAGRAM",igTrack,curatorBio),false);
     const disabled=createMarketingPublisher(f.db);
     assert.equal(disabled.readiness().available,false);
     await assert.rejects(disabled.approveAndQueue(definition.id,founder,input,now),/SOCIAL_PUBLISH_DISABLED/);
@@ -82,6 +105,8 @@ try {
     assert.equal(f.rows.marketingSocialPublication.length,0);assert.equal(calls.length,0);
     assert.deepEqual(f.rows.marketingSocialPublishJob.map(j=>j.sourceRevision),[2,2]);
     assert.deepEqual(f.rows.marketingSocialPublishJob.map(j=>new URL(j.campaignUrl).searchParams.get("utm_source")),["facebook","instagram"]);
+    assert.equal(f.rows.marketingSocialPublishJob[1].campaignUrl,bio.campaignUrl);
+    assert.equal(new URL(f.rows.marketingSocialPublishJob[1].campaignUrl).searchParams.has("utm_content"),false);
     await assert.rejects(enabled.approveAndQueue(definition.id,founder,input,now),/MARKETING_REVISION_CONFLICT/);
     await assert.rejects(createMarketingReview(f.db).editDraft(definition.id,founder,{revision:2,headline:"new",caption:"new",hashtags:[]}),/SOCIAL_PUBLISH_INTENT_EXISTS/);
     await assert.rejects(createMarketingReview(f.db).reviewDraft(definition.id,founder,{revision:2,confirmed:true,action:"REJECT"}),/SOCIAL_PUBLISH_INTENT_EXISTS/);
@@ -89,6 +114,7 @@ try {
     assert.equal((await enabled.processNext()).status,"PUBLISHED");assert.equal((await enabled.processNext()).status,"PUBLISHED");
     assert.equal((await enabled.processNext()).status,"IDLE");assert.equal(calls.length,2);
     assert.equal(f.rows.marketingSocialPublication.length,2);assert.ok(f.rows.marketingSocialPublication.every(r=>r.providerVerifiedAt&&r.providerExternalId));
+    assert.equal(f.rows.marketingSocialPublication.find(r=>r.channel==="INSTAGRAM").campaignUrl,bio.campaignUrl);
     assert.deepEqual(f.rows.marketingSocialPublishJob.map(j=>j.status),["PUBLISHED","PUBLISHED"]);
     assert.ok(!JSON.stringify(await enabled.listJobs([definition.id])).includes("access_token"));
     // Both confirmed posts and sufficient retention are required; only free space under pressure.
@@ -172,7 +198,7 @@ try {
     await r.approveAndQueue(definition.id,founder,input,now);revoked.rows.marketingAsset[0].revokedAt=now;
     assert.equal((await r.processNext()).errorCode,"PRECONDITION_FAILED");
     assert.equal((await r.processNext()).errorCode,"PRECONDITION_FAILED");assert.equal(shouldNotSend,0);
-    console.log("PASS: explicit atomic approval, channel jobs, no historical backfill, revision/rights/hash gates, manual duplicate block, verified receipts, fail-closed uncertain outcomes, 7-day retention, protected originals, capacity-only binary cleanup and preserved history. No network.");
+    console.log("PASS: shared Instagram bio links, Facebook attribution unchanged, legacy queue compatibility, explicit atomic approval, channel jobs, no historical backfill, revision/rights/hash gates, manual duplicate block, verified receipts, fail-closed uncertain outcomes, 7-day retention, protected originals, capacity-only binary cleanup and preserved history. No network.");
 } finally {
     globalThis.fetch=oldFetch;
     if(previousCleanup===undefined)delete process.env.AGENT_MARKETING_MEDIA_CLEANUP_ENABLED;else process.env.AGENT_MARKETING_MEDIA_CLEANUP_ENABLED=previousCleanup;

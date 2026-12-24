@@ -8,6 +8,7 @@ const {createMarketingMetaProvider,readMarketingMetaConfig}=await load("marketin
 const {metaMediaSignature,validMetaMediaSignature,createMetaApprovalGate,metaJpegFromPng,createMarketingMetaRuntime}=await load("marketingMetaRuntime");
 const social=await import(pathToFileURL(resolve(source?"src/services/socialCampaigns.ts":"dist/services/socialCampaigns.js")).href);
 const {campaignUrl}= {...(social.default||{}),...social};
+const {socialPublishCopy}=await load("marketingPublishing");
 const env={META_FACEBOOK_PAGE_ID:"100",META_INSTAGRAM_ACCOUNT_ID:"200",META_PAGE_ACCESS_TOKEN:"FAKE_LOCAL_TEST_ONLY",META_MEDIA_BASE_URL:"https://api.example.test",META_MEDIA_SIGNING_SECRET:"a".repeat(64)};
 const config=readMarketingMetaConfig(env);assert.ok(config);
 assert.equal(readMarketingMetaConfig({...env,META_MEDIA_SIGNING_SECRET:"invalid"}),undefined);
@@ -55,13 +56,17 @@ try {
     const hash=createHash("sha256").update(png).digest("hex");
     const draft={id:"draft-1",planDate:time.slice(0,10),audience:"ARTIST",contentType:"IMAGE",assetKey:"poster",status:"APPROVED",materialStatus:"READY",revision:2,approvedAt:now,reviewedBy:"fixture-founder",caption:"Caption",headline:"Head",hashtags:[],callToAction:"Start",destinationUrl:"https://tunereach.app"};
     const asset={key:"poster",content:png,sha256:hash,contentType:"IMAGE",audience:"ARTIST",mimeType:"image/png",byteLength:png.length,revokedAt:null,rightsConfirmedAt:now,storageReleasedAt:null,registeredBy:"fixture-founder"};
-    const job={id:"job-1",draftId:draft.id,sourceRevision:2,channel:"INSTAGRAM",accountId:"200",assetKey:asset.key,assetSha256:hash,status:"PROCESSING",approvedBy:"fixture-founder",caption:p("INSTAGRAM","IMAGE").caption,campaignUrl:campaignUrl(draft,"INSTAGRAM")};
+    const job={id:"job-1",draftId:draft.id,sourceRevision:2,channel:"INSTAGRAM",accountId:"200",assetKey:asset.key,assetSha256:hash,status:"PROCESSING",approvedBy:"fixture-founder",...socialPublishCopy(draft,"INSTAGRAM",campaignUrl(draft,"INSTAGRAM"))};
     const db={marketingSocialPublishJob:{findUnique:async()=>job},marketingDraft:{findUnique:async()=>draft},marketingAsset:{findUnique:async()=>asset},marketingSocialPublication:{count:async()=>0}};
     let gateOpen=true;let clock=Date.now();let converted=0;
     const gate=createMetaApprovalGate(db,config,()=>{},{isEnabled:()=>gateOpen,now:()=>clock,convert:async bytes=>{assert.ok(bytes.equals(png));converted++;return Buffer.from("fake-jpeg");}});
-    const url=new URL(await gate.imageUrl(p("INSTAGRAM","IMAGE")));const [jobId,expiry,signature]=url.pathname.split("/").slice(-3);
+    const url=new URL(await gate.imageUrl({...p("INSTAGRAM","IMAGE"),caption:job.caption}));const [jobId,expiry,signature]=url.pathname.split("/").slice(-3);
     assert.equal(validMetaMediaSignature(config.signingSecret,jobId,expiry,signature,clock),true);assert.equal(signature,metaMediaSignature(config.signingSecret,jobId,Number(expiry)));
     assert.equal((await gate.getImage(jobId,expiry,signature)).toString(),"fake-jpeg");assert.equal(converted,1);
+    const approvedCaption=job.caption;
+    job.caption="Altered after approval";
+    await assert.rejects(gate.getImage(jobId,expiry,signature),/META_APPROVAL_REQUIRED/);
+    job.caption=approvedCaption;
     await assert.rejects(gate.getImage(jobId,expiry,"b".repeat(64)),/META_IMAGE_NOT_FOUND/);
     await assert.rejects(gate.getImage("another-job",expiry,signature),/META_IMAGE_NOT_FOUND/);
     job.status="QUEUED";await assert.rejects(gate.getImage(jobId,expiry,signature),/META_APPROVAL_REQUIRED/);job.status="PROCESSING";

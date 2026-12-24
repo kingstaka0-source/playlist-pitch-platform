@@ -29,10 +29,30 @@ function fail(code: string): never { throw new Error(code); }
 function validTarget(target: {accountId:string; label:string} | undefined) {
     return !!target && /^\d{1,40}$/.test(target.accountId) && !!target.label.trim() && target.label.length <= 120;
 }
-function makeCaption(draft: {caption:string; hashtags:string[]; callToAction:string}, campaignUrl:string) {
+type CaptionDraft = {caption:string; hashtags:string[]; callToAction:string};
+const PROFILE_BIO_LINKS: Record<string,{url:string;cta:string}> = {
+    "/": {url:"https://tunereach.app/?utm_source=instagram&utm_medium=organic_social&utm_campaign=profile_bio",cta:"Link in bio"},
+    "/for-curators": {url:"https://tunereach.app/for-curators?utm_source=instagram&utm_medium=organic_social&utm_campaign=profile_bio_curators",cta:"Link in bio (For Curators)"}
+};
+function makeCaption(draft: CaptionDraft, campaignUrl:string) {
     const text = [draft.caption.trim(), draft.hashtags.join(" "), draft.callToAction.trim() + " - " + campaignUrl].filter(Boolean).join("\n\n");
     if (text.length > 2200 || !text.trim()) fail("SOCIAL_PUBLISH_CAPTION_TOO_LONG");
     return text;
+}
+// Shared profile links are not unique post-attribution URLs. Only use them
+// when the approved landing page matches an actual link in the TuneReach bio.
+// Manual publishing and unsupported landing pages keep their unique links.
+export function socialPublishCopy(draft:CaptionDraft, channel:SocialChannel, trackedUrl:string) {
+    const path=new URL(trackedUrl).pathname.replace(/\/$/,"")||"/";
+    const bio=channel==="INSTAGRAM"&&Object.prototype.hasOwnProperty.call(PROFILE_BIO_LINKS,path)?PROFILE_BIO_LINKS[path]:undefined;
+    return bio ? {caption:makeCaption(draft,bio.cta),campaignUrl:bio.url}
+        : {caption:makeCaption(draft,trackedUrl),campaignUrl:trackedUrl};
+}
+export function matchesApprovedSocialPublishCopy(draft:CaptionDraft,channel:SocialChannel,trackedUrl:string,job:{caption:string;campaignUrl:string}) {
+    const current=socialPublishCopy(draft,channel,trackedUrl);
+    if(job.caption===current.caption&&job.campaignUrl===current.campaignUrl)return true;
+    // Preserve already queued V1 jobs exactly as approved; never rewrite or backfill them.
+    return job.campaignUrl===trackedUrl&&job.caption===makeCaption(draft,trackedUrl);
 }
 function safeExternalId(value: unknown): value is string {
     return typeof value === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(value);
@@ -77,7 +97,7 @@ export function createMarketingPublisher(prisma:PrismaClient, provider?:Marketin
             const data=SOCIAL_CHANNELS.map(channel=>({
                 draftId:id, sourceRevision:approved.revision, channel, assetKey:asset.key, assetSha256:asset.sha256,
                 accountId:adapter.targets[channel].accountId, approvedBy:founderId, status:"QUEUED",
-                caption:makeCaption(approved,ready.links[channel]), campaignUrl:ready.links[channel],
+                ...socialPublishCopy(approved,channel,ready.links[channel]),
                 createdAt:now
             }));
             const updated=await tx.marketingDraft.updateMany({where:{id,revision,status:"DRAFT"},data:{
@@ -113,8 +133,7 @@ export function createMarketingPublisher(prisma:PrismaClient, provider?:Marketin
                 adapter.targets[channel].accountId!==claim.accountId ||
                 await prisma.marketingSocialPublication.count({where:{draftId:claim.draftId,channel}})) fail("PRECONDITION_FAILED");
             const ready=socialReadiness(draft,asset,claim.approvedBy);
-            if(!ready.ready || ready.links[channel]!==claim.campaignUrl ||
-                makeCaption(draft,ready.links[channel])!==claim.caption) fail("PRECONDITION_FAILED");
+            if(!ready.ready || !matchesApprovedSocialPublishCopy(draft,channel,ready.links[channel],claim)) fail("PRECONDITION_FAILED");
             const content=Buffer.from(asset.content);
             if(content.length!==asset.byteLength || createHash("sha256").update(content).digest("hex")!==claim.assetSha256) fail("PRECONDITION_FAILED");
             errorCode="PROVIDER_OUTCOME_UNKNOWN";

@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { socialReadiness } from "../socialCampaigns";
-import { createMarketingPublisher, type MarketingPublishProvider } from "./marketingPublishing";
+import { createMarketingPublisher, matchesApprovedSocialPublishCopy, type MarketingPublishProvider } from "./marketingPublishing";
 import { createMarketingMetaProvider, readMarketingMetaConfig, type MetaConfig } from "./marketingMetaProvider";
 
 type Payload = Parameters<MarketingPublishProvider["publish"]>[0];
@@ -65,7 +65,7 @@ export function createMetaApprovalGate(prisma: PrismaClient, config: MetaConfig,
         const asset=await prisma.marketingAsset.findUnique({where:{key:job.assetKey}});
         if (!draft || !asset || asset.storageReleasedAt || draft.revision!==job.sourceRevision || draft.assetKey!==job.assetKey || asset.sha256!==job.assetSha256) return fail("META_APPROVAL_REQUIRED");
         const ready=socialReadiness(draft,asset,job.approvedBy);
-        if (!ready.ready || ready.links[job.channel]!==job.campaignUrl || await prisma.marketingSocialPublication.count({where:{draftId:draft.id,channel:job.channel}})) fail("META_APPROVAL_REQUIRED");
+        if (!ready.ready || !matchesApprovedSocialPublishCopy(draft,job.channel,ready.links[job.channel],job) || await prisma.marketingSocialPublication.count({where:{draftId:draft.id,channel:job.channel}})) fail("META_APPROVAL_REQUIRED");
         const bytes=Buffer.from(asset.content);
         if (bytes.length!==asset.byteLength || sha(bytes)!==job.assetSha256) fail("META_APPROVAL_REQUIRED");
         return {job,draft,asset,bytes};
