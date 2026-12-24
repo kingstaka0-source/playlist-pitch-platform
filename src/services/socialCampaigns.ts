@@ -17,7 +17,7 @@ const assetSelect = { key:true, audience:true, contentType:true, mimeType:true, 
     rightsConfirmedAt:true, revokedAt:true } as const;
 const recordSelect = { id:true, draftId:true, sourceRevision:true, audience:true, contentType:true,
     headline:true, channel:true, campaignUrl:true, postUrl:true, publishedAt:true, recordedAt:true,
-    reach:true, linkClicks:true, metricsRecordedAt:true } as const;
+    reach:true, linkClicks:true, metricsRecordedAt:true, providerVerifiedAt:true } as const;
 const typeWhere = { contentType: { in: ["IMAGE", "SHORT_VIDEO"] } };
 function fail(code: string): never { throw new Error(code); }
 function isChannel(value: unknown): value is Channel { return value === "FACEBOOK" || value === "INSTAGRAM"; }
@@ -111,9 +111,10 @@ export async function listSocialCampaigns(prisma: PrismaClient, founderId: strin
             tx.marketingSocialPublication.count()
         ]);
         const keys = Array.from(new Set(drafts.flatMap(d => d.assetKey ? [d.assetKey] : [])));
-        const [assets, linked] = await Promise.all([
+        const [assets, linked, intents] = await Promise.all([
             keys.length ? tx.marketingAsset.findMany({where:{key:{in:keys}},select:assetSelect}) : [],
-            drafts.length ? tx.marketingSocialPublication.findMany({where:{draftId:{in:drafts.map(d=>d.id)}},select:recordSelect}) : []
+            drafts.length ? tx.marketingSocialPublication.findMany({where:{draftId:{in:drafts.map(d=>d.id)}},select:recordSelect}) : [],
+            drafts.length ? tx.marketingSocialPublishJob.findMany({where:{draftId:{in:drafts.map(d=>d.id)}},select:{draftId:true,channel:true,status:true}}) : []
         ]);
         const assetMap = new Map(assets.map(a=>[a.key,a]));
         return {ok:true,asOf:new Date().toISOString(),pageSize,page:query.page,recordPage:query.recordPage,total,recordTotal,
@@ -121,7 +122,7 @@ export async function listSocialCampaigns(prisma: PrismaClient, founderId: strin
             drafts:drafts.map(d=>{
                 const {reviewedBy: _reviewedBy, ...visible}=d;
                 return {...visible,readiness:socialReadiness(d,d.assetKey ? assetMap.get(d.assetKey) : undefined,founderId),
-                    records:linked.filter(r=>r.draftId===d.id)};
+                    records:linked.filter(r=>r.draftId===d.id),publishIntent:intents.some(job=>job.draftId===d.id)};
             }),records, automaticPublishing:false, providerMetricsConnected:false};
     },{isolationLevel:"RepeatableRead"});
 }
@@ -137,6 +138,7 @@ export async function recordSocialPublication(prisma: PrismaClient, founderId: s
         const draft=await tx.marketingDraft.findUnique({where:{id},select:draftSelect});
         if (!draft) return fail("SOCIAL_DRAFT_NOT_FOUND");
         if (draft.revision!==revision) fail("SOCIAL_REVISION_CONFLICT");
+        if (await tx.marketingSocialPublishJob.count({where:{draftId:id}})) fail("SOCIAL_PUBLISH_INTENT_EXISTS");
         const asset=draft.assetKey ? await tx.marketingAsset.findUnique({where:{key:draft.assetKey},select:assetSelect}) : null;
         const readiness=socialReadiness(draft,asset,founderId);
         if (!readiness.ready || !draft.approvedAt || publishedAt < draft.approvedAt || !draft.assetKey) fail("SOCIAL_DRAFT_NOT_READY");

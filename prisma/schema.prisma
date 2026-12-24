@@ -647,10 +647,38 @@ model MarketingSocialPublication {
   linkClicks         Int?
   metricsRecordedAt DateTime?
   metricsRecordedBy String?
+  providerVerifiedAt DateTime?
+  providerExternalId String?
 
   // Retain founder-recorded evidence even if the source draft is later removed.
   @@unique([draftId, channel])
+  @@unique([channel, providerExternalId])
   @@index([recordedAt])
+}
+
+// Durable explicitly approved social publication intent. No automatic retry of uncertain requests.
+model MarketingSocialPublishJob {
+  id               String    @id @default(cuid())
+  draftId          String
+  sourceRevision   Int
+  channel          String
+  assetKey         String
+  assetSha256      String
+  accountId        String
+  approvedBy       String
+  caption          String
+  campaignUrl      String
+  status           String    @default("QUEUED")
+  createdAt        DateTime  @default(now())
+  processingAt     DateTime?
+  publishedAt      DateTime?
+  externalId       String?
+  postUrl          String?
+  errorCode        String?
+
+  @@unique([draftId, channel])
+  @@index([status, createdAt])
+  @@index([assetKey])
 }
 
 model MarketingAsset {
@@ -664,6 +692,8 @@ model MarketingAsset {
   registeredBy      String
   rightsConfirmedAt DateTime
   revokedAt         DateTime?
+  storageReleasedAt DateTime?
+  releasedBytes     Int?
   createdAt         DateTime  @default(now())
 
   @@index([audience, contentType])

@@ -14,7 +14,8 @@ export const marketingAssetReadinessSelect = {
     audience: true,
     contentType: true,
     rightsConfirmedAt: true,
-    revokedAt: true
+    revokedAt: true,
+    storageReleasedAt: true
 } as const;
 
 const metadataSelect = {
@@ -23,7 +24,8 @@ const metadataSelect = {
     byteLength: true,
     sha256: true,
     registeredBy: true,
-    createdAt: true
+    createdAt: true,
+    releasedBytes: true
 } as const;
 
 export function isMarketingAssetReady(
@@ -33,6 +35,7 @@ export function isMarketingAssetReady(
         contentType: string;
         rightsConfirmedAt: Date;
         revokedAt: Date | null;
+        storageReleasedAt?: Date | null;
     } | null,
     draft: {
         assetKey: string | null;
@@ -45,7 +48,7 @@ export function isMarketingAssetReady(
         asset.audience === draft.audience &&
         asset.contentType === draft.contentType &&
         !!asset.rightsConfirmedAt &&
-        asset.revokedAt === null;
+        asset.revokedAt === null && !asset.storageReleasedAt;
 }
 
 export function createMarketingAssetService(prisma: PrismaClient) {
@@ -75,6 +78,9 @@ export function createMarketingAssetService(prisma: PrismaClient) {
             usedBytes,
             generatedUsedBytes: assets.filter(asset=>asset.registeredBy===REEL_REGISTERED_BY&&parseGeneratedReelKey(asset.key)).reduce((total,asset)=>total+asset.byteLength,0),
             generatedLimitBytes: REEL_TOTAL_BYTES,
+            archivedCount: assets.filter(asset=>!!asset.storageReleasedAt).length,
+            releasedBytes: assets.reduce((sum, asset)=>sum+(asset.releasedBytes??0),0),
+            cleanupEnabled: process.env.AGENT_MARKETING_MEDIA_CLEANUP_ENABLED === "true",
             limitBytes: MARKETING_MEDIA_LIMIT_BYTES,
             fileLimitBytes: MARKETING_FILE_LIMIT_BYTES
         };
@@ -208,7 +214,8 @@ export function createMarketingAssetService(prisma: PrismaClient) {
             select: {
                 content: true,
                 mimeType: true,
-                revokedAt: true
+                revokedAt: true,
+                storageReleasedAt: true
             }
         });
 
@@ -216,6 +223,9 @@ export function createMarketingAssetService(prisma: PrismaClient) {
             throw new Error("MARKETING_MEDIA_NOT_FOUND");
         }
 
+        if (asset.storageReleasedAt) {
+            throw new Error("MARKETING_MEDIA_ARCHIVED");
+        }
         if (asset.revokedAt) {
             throw new Error("MARKETING_MEDIA_REVOKED");
         }
@@ -264,7 +274,8 @@ export function createMarketingAssetService(prisma: PrismaClient) {
             const updated = await tx.marketingDraft.updateMany({
                 where: {
                     assetKey: { in: keys },
-                    status: { in: ["DRAFT", "APPROVED"] }
+                    status: { in: ["DRAFT", "APPROVED"] },
+                    materialStatus: { not: "MEDIA_ARCHIVED" }
                 },
                 data: {
                     status: "DRAFT",

@@ -50,7 +50,7 @@ function fixture(){
         updateMany:async({where,data})=>{assert.equal(transaction,true);let count=0;for(const d of drafts.values())if(matches(d,where)){update(d,data);count++;}return {count};}};
     const db={marketingAsset,marketingDraft,marketingCampaignFramework:{findUnique:async()=>framework},agentRun:{create:async({data})=>{assert.equal(transaction,true);runs.push(data);}},
         $transaction:async(work,opts)=>{assert.equal(transaction,false);if(Array.isArray(work))return Promise.all(work);transaction=true;try{return await work(db);}finally{transaction=false;}},
-        marketingCampaignVisit:{count:async()=>0},marketingSocialPublication:{count:async()=>0}};
+        marketingCampaignVisit:{count:async()=>0},marketingSocialPublication:{count:async()=>0},marketingSocialPublishJob:{count:async()=>0}};
     return {db,assets,drafts,runs,inside:()=>transaction,setExtra:(a,b)=>{totalExtra=a;generatedExtra=b;}};
 }
 const f=fixture(),r=reelFor(21);f.assets.set(r.sourceKey,meta(r));

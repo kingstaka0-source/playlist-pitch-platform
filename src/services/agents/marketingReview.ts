@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { assertNoSocialPublishIntent } from "./marketingPublishing";
 import {
     isMarketingAssetReady,
     marketingAssetReadinessSelect
@@ -74,6 +75,9 @@ export function createMarketingReview(prisma: PrismaClient) {
                 throw new Error("MARKETING_REVISION_CONFLICT");
             }
 
+            await assertNoSocialPublishIntent(tx,id);
+            if (draft.materialStatus==="MEDIA_ARCHIVED") throw new Error("MARKETING_MEDIA_ARCHIVED");
+
             if (!["DRAFT", "APPROVED", "REJECTED"].includes(draft.status)) {
                 throw new Error("INVALID_MARKETING_STATE");
             }
@@ -129,7 +133,7 @@ export function createMarketingReview(prisma: PrismaClient) {
                 where: { id }
             });
 
-        });
+        }, { isolationLevel: "Serializable" });
     }
 
     async function reviewDraft(
@@ -170,6 +174,9 @@ export function createMarketingReview(prisma: PrismaClient) {
             if (draft.revision !== revision) {
                 throw new Error("MARKETING_REVISION_CONFLICT");
             }
+
+            await assertNoSocialPublishIntent(tx,id);
+            if (draft.materialStatus==="MEDIA_ARCHIVED") throw new Error("MARKETING_MEDIA_ARCHIVED");
 
             if (!["DRAFT", "APPROVED", "REJECTED"].includes(draft.status)) {
                 throw new Error("INVALID_MARKETING_STATE");
@@ -236,7 +243,7 @@ export function createMarketingReview(prisma: PrismaClient) {
                 where: { id }
             });
 
-        });
+        }, { isolationLevel: "Serializable" });
     }
 
     return {

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { MARKETING_MEDIA_LIMIT_BYTES, MARKETING_FILE_LIMIT_BYTES } from "./marketingMediaCatalog";
 import { REEL_KEY_PREFIX, REEL_MAX_BYTES, REEL_REGISTERED_BY, REEL_TOTAL_BYTES, reelSource, type MarketingReelPlan } from "./marketingVideoPlan";
 import { renderMarketingVideo } from "./marketingVideoRenderer";
+import { reclaimGeneratedMediaWithinTransaction } from "./marketingMediaCleanup";
 
 type SourceMeta = { key:string; audience:string; contentType:string; mimeType:string; sha256:string; byteLength:number; rightsConfirmedAt:Date; revokedAt:Date|null };
 const sourceSelect = { key:true, audience:true, contentType:true, mimeType:true, sha256:true, byteLength:true, rightsConfirmedAt:true, revokedAt:true } as const;
@@ -22,7 +23,8 @@ async function capacity(db: Pick<Prisma.TransactionClient,"marketingAsset">, siz
 }
 function validOutput(bytes:Buffer) { return Buffer.isBuffer(bytes) && bytes.length>=16 && bytes.length<=REEL_MAX_BYTES && bytes.subarray(4,8).toString("ascii")==="ftyp"; }
 export async function prepareMarketingReel(prisma:PrismaClient, reel:MarketingReelPlan, renderer:Renderer=renderMarketingVideo):Promise<VideoResult> {
-    if (!await capacity(prisma,16)) return {status:"CAPACITY_REACHED"};
+    // Reclaim only for a valid new render that actually needs space.
+    if (!await capacity(prisma,16) && process.env.AGENT_MARKETING_MEDIA_CLEANUP_ENABLED!=="true") return {status:"CAPACITY_REACHED"};
     const asset=await prisma.marketingAsset.findUnique({where:{key:reel.sourceKey},select:{...sourceSelect,content:true}});
     if(!sourceIsApproved(asset,reel)) return {status:"SOURCE_NOT_APPROVED"};
     // All hashes are checked again against the actual bytes, even with an injected renderer in tests.
@@ -31,7 +33,7 @@ export async function prepareMarketingReel(prisma:PrismaClient, reel:MarketingRe
     try {
         const bytes=await renderer(reel,original);
         if(!validOutput(bytes))return {status:"RENDER_FAILED"};
-        if(!await capacity(prisma,bytes.length))return {status:"CAPACITY_REACHED"};
+        if(!await capacity(prisma,bytes.length) && process.env.AGENT_MARKETING_MEDIA_CLEANUP_ENABLED!=="true")return {status:"CAPACITY_REACHED"};
         return {status:"RENDERED",reel,bytes};
     } catch { return {status:"RENDER_FAILED"}; }
 }
@@ -43,7 +45,11 @@ export async function persistMarketingReel(tx:Prisma.TransactionClient, prepared
     const source=await tx.marketingAsset.findUnique({where:{key:reel.sourceKey},select:sourceSelect});
     if(!sourceIsApproved(source,reel))return "SOURCE_NOT_APPROVED";
     if(await tx.marketingAsset.findUnique({where:{key},select:{key:true}})) return "ASSET_CONFLICT";
-    if(!await capacity(tx,bytes.length))return "CAPACITY_REACHED";
+    if(!await capacity(tx,bytes.length)) {
+        // Release binaries inside the same transaction as the replacement asset and new daily draft.
+        await reclaimGeneratedMediaWithinTransaction(tx,bytes.length);
+        if(!await capacity(tx,bytes.length))return "CAPACITY_REACHED";
+    }
     await tx.marketingAsset.create({data:{key,audience:reel.plan.audience,contentType:"SHORT_VIDEO",mimeType:"video/mp4",byteLength:bytes.length,
         sha256:createHash("sha256").update(bytes).digest("hex"),content:bytes,
         // The source rights declaration is inherited, not impersonated as a new founder declaration.

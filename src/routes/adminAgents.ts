@@ -16,6 +16,7 @@ import {
     MARKETING_FILE_LIMIT_BYTES
 } from "../services/agents/marketingMediaCatalog";
 import { createMarketingReview } from "../services/agents/marketingReview";
+import { createMarketingMetaRuntime } from "../services/agents/marketingMetaRuntime";
 import { createLeadVerification } from "../services/agents/leadVerification";
 import { createCuratorRecruiter } from "../services/agents/curatorRecruiter";
 import { createArtistRecruiter } from "../services/agents/artistRecruiter";
@@ -32,6 +33,19 @@ const router = Router();
 const memory = createAgentMemory(prisma);
 const commercial = createCommercialRelationships(prisma);
 const sales = createSalesManager(prisma);
+
+const marketingPublisher = createMarketingMetaRuntime(prisma, assertSafeAgentDatabase);
+
+// Narrow capability URL for a PROCESSING, founder-approved Instagram image.
+// This sole route is outside requireAdmin because Meta's media crawler cannot sign in.
+router.get("/meta-publish-media/:jobId/:expiry/:signature", async (req,res) => {
+    res.setHeader("Cache-Control","private, no-store");
+    res.setHeader("X-Content-Type-Options","nosniff");
+    try {
+        const image=await marketingPublisher.getImage(req.params.jobId,req.params.expiry,req.params.signature);
+        return res.type("image/jpeg").send(image);
+    } catch { return res.status(404).end(); }
+});
 
 router.use(requireAdmin);
 
@@ -761,6 +775,7 @@ router.post("/agents/leads/:id/verification", async (req, res) => {
 
 const marketingReview = createMarketingReview(prisma);
 
+
 function hasMarketingFounderAccess(res: Response) {
     const founderId = process.env.BUSINESS_MAIL_FOUNDER_USER_ID;
 
@@ -792,7 +807,13 @@ function handleMarketingError(res: Response, error: unknown) {
         MARKETING_MEDIA_TOO_LARGE: 413,
         MARKETING_MEDIA_CAPACITY: 409,
         MARKETING_MEDIA_IMMUTABLE: 409,
-        MARKETING_MEDIA_REVOKED: 409
+        MARKETING_MEDIA_REVOKED: 409,
+        MARKETING_MEDIA_ARCHIVED: 409,
+        SOCIAL_PUBLISH_DISABLED: 409,
+        INVALID_SOCIAL_PUBLISH_DECISION: 400,
+        SOCIAL_PUBLISH_ALREADY_EXISTS: 409,
+        SOCIAL_PUBLISH_INTENT_EXISTS: 409,
+        SOCIAL_PUBLISH_CAPTION_TOO_LONG: 400
     };
 
     if (errors[message]) {
@@ -840,7 +861,7 @@ function handleSocialCampaignError(res: Response, error: unknown) {
     const known: Record<string, number> = {
         INVALID_SOCIAL_INPUT: 400, INVALID_SOCIAL_URL: 400, INVALID_SOCIAL_POST_LINK: 400,
         INVALID_SOCIAL_METRICS: 400, SOCIAL_DRAFT_NOT_FOUND: 404, SOCIAL_RECORD_NOT_FOUND: 404,
-        SOCIAL_REVISION_CONFLICT: 409, SOCIAL_DRAFT_NOT_READY: 409, SOCIAL_ALREADY_RECORDED: 409,
+        SOCIAL_REVISION_CONFLICT: 409, SOCIAL_DRAFT_NOT_READY: 409, SOCIAL_ALREADY_RECORDED: 409, SOCIAL_PUBLISH_INTENT_EXISTS: 409,
         SOCIAL_METRICS_CONFLICT: 409
     };
     if (Object.prototype.hasOwnProperty.call(known,message)) return res.status(known[message]).json({ok:false,error:message});
@@ -955,11 +976,26 @@ router.get("/agents/marketing/drafts", async (req, res) => {
             total,
             page: paging.page,
             pageSize: paging.take,
-            publishingAllowed: false
+            publishingAllowed: false,
+            socialPublishing: await marketingPublisher.readiness(),
+            socialPublishJobs: await marketingPublisher.listJobs(drafts.map(draft=>draft.id))
         });
 
     } catch (error) {
         return handleMarketingError(res, error);
+    }
+});
+
+router.post("/agents/marketing/drafts/:id/approve-and-publish", async (req,res) => {
+    res.setHeader("Cache-Control","private, no-store");
+    if (!hasMarketingFounderAccess(res)) return res.status(403).json({error:"FOUNDER_ACCESS_REQUIRED"});
+    try {
+        const result=await marketingPublisher.approveAndQueue(req.params.id,res.locals.adminUserId,req.body);
+        return res.status(202).json({ok:true,...result,postsPublished:0});
+    } catch(error) {
+        if(typeof error==="object" && error!==null && "code" in error && error.code==="P2034")
+            return res.status(409).json({error:"MARKETING_REVISION_CONFLICT"});
+        return handleMarketingError(res,error);
     }
 });
 
