@@ -10,7 +10,7 @@ const {reclaimGeneratedMedia}=await load("marketingMediaCleanup");
 const {createMarketingReview}=await load("marketingReview");
 const {createMarketingAssetService}=await load("marketingAssetService");
 const {persistMarketingReel}=await load("marketingVideoService");
-const {chooseMarketingReel,REEL_REGISTERED_BY,REEL_TOTAL_BYTES,reelSource}=await load("marketingVideoPlan");
+const {chooseMarketingReel,REEL_REGISTERED_BY,REEL_TOTAL_BYTES,reelSource,REEL_SOUNDTRACK_KEY}=await load("marketingVideoPlan");
 const {selectMarketingFramework,applyMarketingFramework}=await load("marketingFramework");
 const {getDailyMarketingPlan}=await load("marketingStrategy");
 const {MARKETING_MEDIA_LIMIT_BYTES}=await load("marketingMediaCatalog");
@@ -173,7 +173,9 @@ try {
     const src=reelSource(next.sourceKey);
     replacement.rows.marketingAsset.push({key:next.sourceKey,...src,mimeType:src.contentType==="IMAGE"?"image/png":"video/mp4",byteLength:64,
         rightsConfirmedAt:old,revokedAt:null,registeredBy:"founder",storageReleasedAt:null});
-    replacement.extra(MARKETING_MEDIA_LIMIT_BYTES-128,REEL_TOTAL_BYTES-64);
+    if(next.sourceKey!==REEL_SOUNDTRACK_KEY)replacement.rows.marketingAsset.push({key:REEL_SOUNDTRACK_KEY,...reelSource(REEL_SOUNDTRACK_KEY),mimeType:"video/mp4",byteLength:64,rightsConfirmedAt:old,revokedAt:null,registeredBy:"founder",storageReleasedAt:null});
+    const beforeCount=replacement.rows.marketingAsset.length;
+    replacement.extra(MARKETING_MEDIA_LIMIT_BYTES-beforeCount*64,REEL_TOTAL_BYTES-64);
     // Historical records need seven days of real retention. Use past dates relative to this run.
     await assert.rejects(replacement.db.$transaction(async tx=>{
         assert.equal(await persistMarketingReel(tx,{status:"RENDERED",reel:next,bytes:content}),"READY");
@@ -181,9 +183,9 @@ try {
         throw new Error("SIMULATED_DRAFT_FAILURE");
     },{isolationLevel:"Serializable"}),/SIMULATED_DRAFT_FAILURE/);
     assert.equal(replacement.rows.marketingAsset[0].byteLength,64);
-    assert.equal(replacement.rows.marketingAsset.length,2);
+    assert.equal(replacement.rows.marketingAsset.length,beforeCount);
     assert.equal(await replacement.db.$transaction(tx=>persistMarketingReel(tx,{status:"RENDERED",reel:next,bytes:content}),{isolationLevel:"Serializable"}),"READY");
-    assert.equal(replacement.rows.marketingAsset.length,3);
+    assert.equal(replacement.rows.marketingAsset.length,beforeCount+1);
     assert.equal(replacement.rows.marketingAsset[1].byteLength,64); // source never touched
     // A provider error may mean an externally published post. Never retry that channel.
     const uncertain=fixture();let attempts=0;

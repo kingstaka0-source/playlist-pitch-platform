@@ -1,6 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { createHash } from "node:crypto";
-import { parseGeneratedReelKey, reelSourcePrefix, reelSource, REEL_REGISTERED_BY, REEL_TOTAL_BYTES } from "./marketingVideoPlan";
+import { parseGeneratedReelKey, reelSourcePrefix, reelSource, REEL_SOUNDTRACK_KEY, REEL_KEY_PREFIX, REEL_REGISTERED_BY, REEL_TOTAL_BYTES } from "./marketingVideoPlan";
 
 import {
     marketingMediaCatalog,
@@ -263,7 +263,9 @@ export function createMarketingAssetService(prisma: PrismaClient) {
             // All descendants of a revoked source lose their material readiness, including
             // already approved drafts. This never changes the historical publication record.
             const descendants = reelSource(key) ? await tx.marketingAsset.findMany({
-                where: { key: { startsWith: reelSourcePrefix(key) }, registeredBy: REEL_REGISTERED_BY },
+                // Every generated Reel may depend on the shared recording. Revoke conservatively,
+                // including old generated assets, but never touch unrelated originals.
+                where: { key: { startsWith: key === REEL_SOUNDTRACK_KEY ? REEL_KEY_PREFIX : reelSourcePrefix(key) }, registeredBy: REEL_REGISTERED_BY },
                 select: { key: true }
             }) : [];
             const keys = [key, ...descendants.map(item => item.key)];

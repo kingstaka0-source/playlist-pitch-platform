@@ -3,8 +3,7 @@ import { execFile } from "node:child_process";
 import { access, copyFile, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { REEL_MAX_BYTES, reelSource, type MarketingReelPlan } from "./marketingVideoPlan";
-import { originalReelAudio } from "./marketingVideoMusic";
+import { REEL_MAX_BYTES, REEL_SOUNDTRACK_KEY, reelSource, type MarketingReelPlan } from "./marketingVideoPlan";
 
 export const REEL_WIDTH = 720;
 export const REEL_HEIGHT = 1280;
@@ -23,14 +22,14 @@ async function ffmpeg(cwd: string, args: string[], timeout = 30000) {
 async function verifyMp4(dir:string) {
     const binary = process.env.AGENT_MARKETING_FFPROBE_PATH || "ffprobe";
     const output=await new Promise<string>((resolve,reject)=>{
-        execFile(binary,["-v","error","-show_entries","stream=codec_type,codec_name,width,height,pix_fmt:format=duration","-of","json","reel.mp4"],
+        execFile(binary,["-v","error","-show_entries","stream=codec_type,codec_name,width,height,pix_fmt,duration:format=duration","-of","json","reel.mp4"],
             {cwd:dir,timeout:10000,maxBuffer:64*1024,windowsHide:true,killSignal:"SIGKILL",encoding:"utf8"},(err,stdout)=>err?reject(new Error("VIDEO_PROBE_FAILED")):resolve(stdout));
     });
-    const info=JSON.parse(output) as {streams?:Array<{codec_type?:string;codec_name?:string;width?:number;height?:number;pix_fmt?:string}>;format?:{duration?:string}};
+    const info=JSON.parse(output) as {streams?:Array<{codec_type?:string;codec_name?:string;width?:number;height?:number;pix_fmt?:string;duration?:string}>;format?:{duration?:string}};
     const video=info.streams?.find(s=>s.codec_type==="video");
     const audio=info.streams?.find(s=>s.codec_type==="audio");
     const duration=Number(info.format?.duration);
-    if(info.streams?.length!==2||video?.codec_name!=="h264"||video.width!==REEL_WIDTH||video.height!==REEL_HEIGHT||video.pix_fmt!=="yuv420p"||audio?.codec_name!=="aac"||!Number.isFinite(duration)||Math.abs(duration-REEL_SECONDS)>0.1)throw new Error("VIDEO_OUTPUT_INVALID");
+    if(info.streams?.length!==2||video?.codec_name!=="h264"||video.width!==REEL_WIDTH||video.height!==REEL_HEIGHT||video.pix_fmt!=="yuv420p"||audio?.codec_name!=="aac"||!Number.isFinite(Number(audio.duration))||Math.abs(Number(audio.duration)-REEL_SECONDS)>0.1||!Number.isFinite(duration)||Math.abs(duration-REEL_SECONDS)>0.1)throw new Error("VIDEO_OUTPUT_INVALID");
 }
 const encoder = ["-an","-map_metadata","-1","-c:v","libx264","-threads","1","-preset","veryfast","-pix_fmt","yuv420p","-r","24","-b:v","320k","-maxrate","420k","-bufsize","840k","-movflags","+faststart"];
 const bg = `color=c=0x0B1813:s=${REEL_WIDTH}x${REEL_HEIGHT}:r=24`;
@@ -78,9 +77,11 @@ async function body(dir:string,reel:MarketingReelPlan,source:Buffer) {
     const filter=`[1:v]scale=580:660:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=620:710:(ow-iw)/2:(oh-ih)/2:color=0x0B1813,zoompan=z='1+0.035*on/144':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s=620x710:fps=24,setsar=1[art];[0:v][art]overlay=x=(W-w)/2:y=205:shortest=1,${labels.join(",")}[out]`;
     await ffmpeg(dir,["-f","lavfi","-i",bg,"-protocol_whitelist","file,pipe","-loop","1","-framerate","24","-threads","1","-f","image2","-c:v","png","-i","source.png","-filter_complex",filter,"-map","[out]","-t","6",...encoder,"body.mp4"]);
 }
-export async function renderMarketingVideo(reel:MarketingReelPlan,source:Buffer):Promise<Buffer> {
+export async function renderMarketingVideo(reel:MarketingReelPlan,source:Buffer,soundtrack:Buffer):Promise<Buffer> {
     const def=reelSource(reel.sourceKey);
     if (!def || !Buffer.isBuffer(source) || source.length>10*1024*1024 || createHash("sha256").update(source).digest("hex")!==def.sha256) throw new Error("VIDEO_SOURCE_NOT_REVIEWED");
+    const audioDef=reelSource(REEL_SOUNDTRACK_KEY)!;
+    if (!Buffer.isBuffer(soundtrack) || soundtrack.length>10*1024*1024 || createHash("sha256").update(soundtrack).digest("hex")!==audioDef.sha256) throw new Error("VIDEO_SOUNDTRACK_NOT_REVIEWED");
     if (busy) throw new Error("VIDEO_RENDER_BUSY");
     busy=true;
     let dir:string|undefined;
@@ -91,9 +92,11 @@ export async function renderMarketingVideo(reel:MarketingReelPlan,source:Buffer)
         await body(dir,reel,source);
         await card(dir,"end",reel.plan.audience==="ARTIST"?["Your music.","Your reach."]:["Your playlist.","Your rules."],true,reel.plan.audience);
         await writeFile(join(dir,"concat.txt"),"file 'hook.mp4'\nfile 'body.mp4'\nfile 'end.mp4'\n","utf8");
-        const seed=Number(reel.plan.date.replace(/-/g,""));
-        await writeFile(join(dir,"music.wav"),originalReelAudio(seed,REEL_SECONDS));
-        await ffmpeg(dir,["-f","concat","-safe","1","-protocol_whitelist","file,pipe","-i","concat.txt","-f","wav","-i","music.wav","-map","0:v:0","-map","1:a:0","-c:v","copy","-c:a","aac","-b:a","64k","-t",String(REEL_SECONDS),"-map_metadata","-1","-movflags","+faststart","reel.mp4"],10000);
+        // Use only the existing recording in the pinned, founder-approved master.
+        // 5s through 17s aligns its original 8s–14s body excerpt with the 3s hook.
+        // No synthesis, looping, padding, replacement audio or external fetch.
+        await writeFile(join(dir,"soundtrack.mp4"),soundtrack);
+        await ffmpeg(dir,["-f","concat","-safe","1","-protocol_whitelist","file,pipe","-i","concat.txt","-protocol_whitelist","file,pipe","-ss","5","-f","mov","-i","soundtrack.mp4","-map","0:v:0","-map","1:a:0","-c:v","copy","-af","volume=0.85,afade=t=in:st=0:d=0.15,afade=t=out:st=11.6:d=0.4","-c:a","aac","-b:a","96k","-t",String(REEL_SECONDS),"-map_metadata","-1","-movflags","+faststart","reel.mp4"],10000);
         const path=join(dir,"reel.mp4");
         const info=await stat(path);
         if(info.size<16 || info.size>REEL_MAX_BYTES) throw new Error("VIDEO_OUTPUT_SIZE");

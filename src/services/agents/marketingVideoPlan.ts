@@ -10,10 +10,11 @@ const sources = {
     "curator-your-rules": { audience: "CURATOR", contentType: "IMAGE", sha256: "939c9f2b7fd84b3634cee714c955087b6e6de19c8555fed0a07f02a31be44057" },
     "curator-less-admin": { audience: "CURATOR", contentType: "IMAGE", sha256: "ad8cc1959b4a381e95e4162ffd41df95804f855a3ac1894fb8a7ad4f21ddd7a2" },
     "curator-great-music": { audience: "CURATOR", contentType: "IMAGE", sha256: "eff3b9fa586ced0917089824911e455e2fe3d4a32a967ee3418f7bd566a875a8" },
-    // Exact founder-supplied 30s master from the Media Library ZIP; do not use its music.
+    // Exact founder-supplied 30s master. Founder explicitly approved reuse of its existing soundtrack in TuneReach Reels.
     "artist-know-your-roots-video": { audience: "ARTIST", contentType: "SHORT_VIDEO", sha256: "f5e806e420ce2a11fb081d1ff62c9824774eb2c6cb198f637518747368447695" }
 } as const;
 export type ReelSourceKey = keyof typeof sources;
+export const REEL_SOUNDTRACK_KEY = "artist-know-your-roots-video" as const;
 export const REEL_KEY_PREFIX = "generated-reel-v1-";
 export const REEL_MAX_BYTES = 768 * 1024;
 export const REEL_TOTAL_BYTES = 8 * 1024 * 1024;
