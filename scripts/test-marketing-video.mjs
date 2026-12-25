@@ -11,10 +11,10 @@ const {chooseMarketingReel,reelSource,parseGeneratedReelKey,reelSourcePrefix,REE
 const {selectMarketingFramework,applyMarketingFramework}=await load("marketingFramework");
 const {getDailyMarketingPlan}=await load("marketingStrategy");
 const {createMarketingAgent}=await load("marketingAgent");
-const {createMarketingAssetService}=await load("marketingAssetService");
+const {createMarketingAssetService,isMarketingAssetReady}=await load("marketingAssetService");
 const {createMarketingReview}=await load("marketingReview");
 const {prepareMarketingReel,persistMarketingReel}=await load("marketingVideoService");
-const {MARKETING_MEDIA_LIMIT_BYTES}=await load("marketingMediaCatalog");
+const {MARKETING_MEDIA_LIMIT_BYTES,PREMIUM_VISUAL_KEY,getMarketingMediaDefinition}=await load("marketingMediaCatalog");
 const {renderMarketingVideo}=await load("marketingVideoRenderer");
 const framework={annualMessage:"Independent music deserves to be heard. PRIVATE_FINANCES",quarterlySpotlight:"Q1 2027: Activate artists and curators. PRIVATE_TARGET",weeklyFormat:"Monday: Artist tips. Tuesday: Product demo. Wednesday: Curator recruitment. Thursday: Music education. Friday: Artist acquisition. Saturday: Community. Sunday: Review."};
 const day=d=>new Date(`2026-12-${d}T04:07:00Z`);
@@ -26,6 +26,12 @@ for(const d of [21,22,24,25]){
     assert.ok(!JSON.stringify(r).includes("PRIVATE_"));assert.equal(r.plan.destinationUrl,r.plan.audience==="ARTIST"?"https://tunereach.app":"https://tunereach.app/for-curators");
 }
 assert.equal(reelSource(reelFor(22).sourceKey).contentType,"SHORT_VIDEO");
+assert.equal(reelFor(21).sourceKey,PREMIUM_VISUAL_KEY);
+assert.equal(reelFor(22).sourceKey,PREMIUM_VISUAL_KEY);
+assert.equal(reelFor(25).sourceKey,PREMIUM_VISUAL_KEY);
+assert.equal(getMarketingMediaDefinition(PREMIUM_VISUAL_KEY).sourceOnly,true);
+assert.equal(parseGeneratedReelKey("generated-reel-v1-artist-independent-music--2026-12-25").sourceKey,"artist-independent-music");
+
 assert.equal(reelFor(22,{...framework,quarterlySpotlight:"Q1 2027: Recruit curators"}).plan.audience,"CURATOR");
 assert.equal(parseGeneratedReelKey("generated-reel-v1-../../secret--2026-12-22"),null);
 assert.equal(reelSource("constructor"),null);
@@ -52,6 +58,9 @@ function fixture(){
     return {db,assets,drafts,runs,inside:()=>transaction,setExtra:(a,b)=>{totalExtra=a;generatedExtra=b;}};
 }
 const f=fixture(),r=reelFor(21);f.assets.set(r.sourceKey,meta(r));
+assert.equal(isMarketingAssetReady(meta(r),{assetKey:r.sourceKey,audience:"ARTIST",contentType:"SHORT_VIDEO"}),false);
+await assert.rejects(createMarketingAssetService(f.db).registerAsset(PREMIUM_VISUAL_KEY,fakeMp4,"founder",true),/MARKETING_MEDIA_INVALID/);
+
 const soundMeta=()=>meta({sourceKey:REEL_SOUNDTRACK_KEY});
 const prepared={status:"RENDERED",reel:r,bytes:fakeMp4};
 assert.equal(await f.db.$transaction(tx=>persistMarketingReel(tx,prepared)),"SOUNDTRACK_NOT_APPROVED");
@@ -112,7 +121,21 @@ try{
         race.assets.set(REEL_SOUNDTRACK_KEY,{...e.assets.get(REEL_SOUNDTRACK_KEY)});
         const revokedDuringRender=await createMarketingAgent(race.db,async()=>{race.assets.get(REEL_SOUNDTRACK_KEY).revokedAt=new Date();return fakeMp4;}).prepareDailyDraft(day(21));assert.equal(revokedDuringRender.video.status,"SOUNDTRACK_NOT_APPROVED");assert.equal(race.assets.size,2);
         await assert.rejects(renderMarketingVideo(r,e.assets.get(r.sourceKey).content,Buffer.alloc(64)),/VIDEO_SOUNDTRACK_NOT_REVIEWED/);
-        console.log("PASS: four actual 12-second FFmpeg MP4 renders using only the pre-approved soundtrack, atomic draft/asset writes, no repeats, fallback and soundtrack revocation.");
+        // Render matching, pitch and library variants, plus a separate curator motion poster;
+        // the routine above covers the four normal daily slots incl. education.
+        const previewDir=process.env.TUNEREACH_VIDEO_TEST_PREVIEW_DIR;
+        if(previewDir) {
+            const {writeFile,mkdir}=await import("node:fs/promises");
+            await mkdir(previewDir,{recursive:true});
+            const sample=await renderMarketingVideo(reelFor(25),e.assets.get(PREMIUM_VISUAL_KEY).content,audio);
+            await writeFile(resolve(previewDir,"artist-acquisition.mp4"),sample);
+            const c=reelFor(22,{...framework,quarterlySpotlight:"Q1 2027: Recruit curators"});
+            const cd=reelSource(c.sourceKey);
+            const art=await readFile(resolve(mediaDir,c.sourceKey+".png"));
+            assert.equal(createHash("sha256").update(art).digest("hex"),cd.sha256);
+            await writeFile(resolve(previewDir,"curator.mp4"),await renderMarketingVideo(c,art,audio));
+        }
+        console.log("PASS: real premium Reel renders, approved soundtrack, atomic writes, no repeats, fallback and rights revocation.");
     }else console.log("INFO: real source rendering is tested separately; this run uses isolated data-flow tests only.");
 }finally{
     if(previous.video===undefined)delete process.env.AGENT_MARKETING_VIDEO_ENABLED;else process.env.AGENT_MARKETING_VIDEO_ENABLED=previous.video;

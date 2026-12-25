@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { createHash } from "node:crypto";
+import { getMarketingMediaDefinition } from "./agents/marketingMediaCatalog";
 
 type Channel = "FACEBOOK" | "INSTAGRAM";
 type Draft = { id: string; planDate: string; audience: string; contentType: string; headline: string;
@@ -52,7 +53,7 @@ export function campaignUrl(draft: Pick<Draft,"id"|"audience"|"planDate"|"revisi
 export function socialReadiness(draft: Draft, asset: Asset | null | undefined, founderId: string) {
     if (!["ARTIST","CURATOR"].includes(draft.audience) || !["IMAGE","SHORT_VIDEO"].includes(draft.contentType)) return {ready:false as const, reason:"UNSUPPORTED_DRAFT"};
     if (draft.status !== "APPROVED" || !draft.approvedAt || draft.reviewedBy !== founderId) return {ready:false as const, reason:"FOUNDER_APPROVAL_REQUIRED"};
-    if (draft.materialStatus !== "READY" || !draft.assetKey || !asset || asset.key !== draft.assetKey || asset.revokedAt ||
+    if (draft.materialStatus !== "READY" || !draft.assetKey || !asset || asset.key !== draft.assetKey || getMarketingMediaDefinition(asset.key)?.sourceOnly || asset.revokedAt ||
         !asset.rightsConfirmedAt || asset.audience !== draft.audience || asset.contentType !== draft.contentType ||
         asset.mimeType !== (draft.contentType === "IMAGE" ? "image/png" : "video/mp4") ||
         !Number.isInteger(asset.byteLength) || asset.byteLength <= 0 || asset.byteLength > 10 * 1024 * 1024) return {ready:false as const, reason:"CURRENT_MEDIA_REQUIRED"};

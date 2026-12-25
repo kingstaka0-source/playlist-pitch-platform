@@ -45,6 +45,7 @@ export function isMarketingAssetReady(
 ): boolean {
     return !!asset &&
         asset.key === draft.assetKey &&
+        !getMarketingMediaDefinition(asset.key)?.sourceOnly &&
         asset.audience === draft.audience &&
         asset.contentType === draft.contentType &&
         !!asset.rightsConfirmedAt &&
@@ -135,6 +136,10 @@ export function createMarketingAssetService(prisma: PrismaClient) {
             .update(bytes)
             .digest("hex");
 
+        if (definition.sourceOnly && reelSource(key)?.sha256 !== sha256) {
+            throw new Error("MARKETING_MEDIA_INVALID");
+        }
+
         return prisma.$transaction(async tx => {
 
             const existing = await tx.marketingAsset.findUnique({
@@ -180,7 +185,7 @@ export function createMarketingAssetService(prisma: PrismaClient) {
                 });
             }
 
-            const updated = await tx.marketingDraft.updateMany({
+            const updated = definition.sourceOnly ? { count: 0 } : await tx.marketingDraft.updateMany({
                 where: {
                     assetKey: key,
                     audience: definition.audience,

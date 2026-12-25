@@ -3,7 +3,10 @@ export type MarketingMediaDefinition = {
     title: string;
     audience: "ARTIST" | "CURATOR";
     contentType: "IMAGE" | "SHORT_VIDEO";
+    sourceOnly?: true;
 };
+
+export const PREMIUM_VISUAL_KEY = "artist-premium-visuals-v2" as const;
 
 export const MARKETING_MEDIA_LIMIT_BYTES =
     40 * 1024 * 1024;
@@ -54,6 +57,13 @@ export const marketingMediaCatalog:
             title: "Your Music. Your Reach. - Know Your Roots",
             audience: "ARTIST",
             contentType: "SHORT_VIDEO"
+        },
+        {
+            key: PREMIUM_VISUAL_KEY,
+            title: "Premium Reel visual master (internal source only)",
+            audience: "ARTIST",
+            contentType: "SHORT_VIDEO",
+            sourceOnly: true
         },
         {
             key: "curator-great-music",

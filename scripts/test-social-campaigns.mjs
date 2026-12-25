@@ -10,6 +10,9 @@ const fb=campaignUrl(draft,"FACEBOOK"),ig=campaignUrl(draft,"INSTAGRAM");
 assert.equal(new URL(fb).origin,"https://tunereach.app");assert.equal(new URL(fb).pathname,"/pricing");assert.equal(new URL(fb).searchParams.get("utm_source"),"facebook");assert.equal(new URL(ig).searchParams.get("utm_source"),"instagram");assert.equal(new URL(fb).searchParams.get("utm_medium"),"organic_social");assert.equal(new URL(fb).searchParams.get("utm_content"),new URL(ig).searchParams.get("utm_content"));assert.notEqual(campaignUrl({...draft,revision:3},"FACEBOOK"),fb);assert.ok(!fb.includes(draft.id));
 assert.throws(()=>campaignUrl({...draft,destinationUrl:"https://tunereach.app.evil.test/pricing"},"FACEBOOK"));assert.throws(()=>campaignUrl({...draft,destinationUrl:"https://tunereach.app/sign-up?token=secret"},"FACEBOOK"));assert.throws(()=>campaignUrl({...draft,destinationUrl:"https://tunereach.app/admin"},"FACEBOOK"));assert.throws(()=>campaignUrl({...draft,planDate:"2026-02-31"},"FACEBOOK"));
 assert.equal(socialReadiness(draft,asset,founder).ready,true);
+const sourceOnlyKey="artist-premium-visuals-v2";
+assert.equal(socialReadiness({...draft,assetKey:sourceOnlyKey,contentType:"SHORT_VIDEO"},{...asset,key:sourceOnlyKey,contentType:"SHORT_VIDEO",mimeType:"video/mp4"},founder).ready,false);
+
 for(const variant of [{status:"DRAFT"},{status:"REJECTED"},{approvedAt:null},{reviewedBy:"other"},{materialStatus:"PENDING"},{contentType:"SEO_ARTICLE"},{assetKey:null},{destinationUrl:"https://fake.test/"}])assert.equal(socialReadiness({...draft,...variant},asset,founder).ready,false);
 for(const variant of [{revokedAt:now},{audience:"CURATOR"},{mimeType:"image/jpeg"},{byteLength:0},{key:"other"}])assert.equal(socialReadiness(draft,{...asset,...variant},founder).ready,false);
 assert.equal(canonicalPostUrl("https://instagram.com/p/ABC_123/?igsh=irrelevant","INSTAGRAM"),"https://www.instagram.com/p/ABC_123/");
