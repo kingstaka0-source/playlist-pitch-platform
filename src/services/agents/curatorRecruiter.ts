@@ -1,3 +1,4 @@
+import { getSubmissionCostStatus, type SubmissionCostEvidence } from "../../lib/curatorSubmissionPolicy";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { createAgentMemory } from "./agentMemory";
 
@@ -11,6 +12,7 @@ type CuratorCandidate = {
     acceptsSubmissions?: boolean;
     relevantGenres?: boolean;
     professionalPresence?: boolean;
+    submissionCostEvidence?: SubmissionCostEvidence;
 };
 
 export function assessCuratorCandidate(
@@ -39,13 +41,21 @@ export function assessCuratorCandidate(
         reasons.push("Professional presence");
     }
 
-    const priority =
+    const basePriority =
         score >= 70 ? "HIGH" :
         score >= 40 ? "MEDIUM" : "LOW";
+
+    const submissionCostStatus = getSubmissionCostStatus(candidate.submissionCostEvidence);
+    const priority =
+        submissionCostStatus === "PAID_PLACEMENT" ? "LOW" :
+        submissionCostStatus === "PAID_REVIEW" ? "LOW" :
+        submissionCostStatus === "FREE_SUBMISSION" && score >= 40 ? "HIGH" :
+        basePriority;
 
     return {
         name: candidate.name,
         score,
+        submissionCostStatus,
         priority,
         reasons,
         status: "PENDING_REVIEW",
@@ -74,8 +84,17 @@ export function createCuratorRecruiter(
                 ...(candidate.relationshipEvidence
                     ? { relationship: candidate.relationshipEvidence }
                     : {}),
+                ...(candidate.submissionCostEvidence ? {
+                    submissionCostEvidence: {
+                        status: assessment.submissionCostStatus,
+                        sourceUrl: candidate.submissionCostEvidence.sourceUrl ?? null,
+                        evidenceText: candidate.submissionCostEvidence.evidenceText ?? null,
+                        verifiedAt: candidate.submissionCostEvidence.verifiedAt ?? null
+                    }
+                } : {}),
                 curatorQualification: {
                     score: assessment.score,
+                    submissionCostStatus: assessment.submissionCostStatus,
                     priority: assessment.priority,
                     reasons: assessment.reasons,
                     criteria: {
@@ -89,7 +108,7 @@ export function createCuratorRecruiter(
                             candidate.professionalPresence === true
                     },
                     assessedAt: new Date().toISOString(),
-                    assessmentVersion: 1,
+                    assessmentVersion: 2,
                     source: "MANUAL_ASSESSMENT"
                 }
             }

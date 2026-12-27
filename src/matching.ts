@@ -146,6 +146,14 @@ function inferGenresFromText(text: string): string[] {
   const found: string[] = [];
 
   const rules: Array<[string, string]> = [
+    ["holiday music", "holiday"],
+    ["holiday songs", "holiday"],
+    ["christmas", "holiday"],
+    ["xmas", "holiday"],
+    ["x mas", "holiday"],
+    ["seasonal music", "holiday"],
+    ["kerst", "holiday"],
+    ["kerstmuziek", "holiday"],
     ["reggae", "reggae"],
     ["roots", "roots"],
     ["dub", "dub"],

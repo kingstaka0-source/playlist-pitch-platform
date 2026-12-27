@@ -177,6 +177,12 @@ switch (research.leadType) {
         priority,
         sourceUrl: url.href,
         identityKey: url.href.replace(/\/$/, ""),
+        ...(leadType === "CURATOR" ? {
+            evidence: {
+                submissionCostStatus: "UNKNOWN",
+                submissionCostVerificationRequired: true
+            }
+        } : {}),
         sourceType: "BRAVE_STORAGE_RIGHTS" as const
     };
 }

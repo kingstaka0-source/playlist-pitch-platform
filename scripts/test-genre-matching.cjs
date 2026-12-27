@@ -25,6 +25,11 @@ const score = (genres, name, playlistGenres = []) => scorer.computeFinalScore(
   { name, genres: playlistGenres, spotifyPlaylistId: "fixture", curator: {} }, []
 );
 assert.deepEqual(helper.parseTrackGenres([" R&B ", "rnb", "Soul"]), ["rnb", "soul"]);
+assert.deepEqual(helper.parseTrackGenres(["Christmas", "xmas", "holidays", "seasonal music"]), ["holiday"]);
+assert.ok(score(["xmas"], "Christmas Music Classics") >= 40);
+assert.ok(score(["holiday"], "Seasonal Music Collection") >= 40);
+assert.ok(score(["christmas"], "Roots Reggae Sessions", ["reggae"]) < 40);
+console.log("PASS holiday genre matching");
 assert.equal(helper.parseTrackGenres([1]), null);
 assert.equal(helper.parseTrackGenres(Array(11).fill("soul")), null);
 assert.equal(helper.hasMatchableAudioFeatures({}), false);
