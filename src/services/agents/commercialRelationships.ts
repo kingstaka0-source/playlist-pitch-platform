@@ -1,4 +1,5 @@
 import { Prisma, PrismaClient } from "@prisma/client";
+import { latestCommercialActivity } from "./commercialActivity";
 
 type CommercialAction =
     | "CONTACTED"
@@ -14,6 +15,7 @@ const transitions: Record<string, CommercialAction[]> = {
     VERIFIED: ["CONTACTED", "DO_NOT_CONTACT"],
     READY_FOR_OUTREACH: ["CONTACTED", "DO_NOT_CONTACT"],
     CONTACTED: [
+        "FOLLOW_UP_SENT",
         "FOLLOW_UP_DUE",
         "REPLIED",
         "NOT_INTERESTED",
@@ -26,6 +28,8 @@ const transitions: Record<string, CommercialAction[]> = {
         "DO_NOT_CONTACT"
     ],
     REPLIED: [
+        "FOLLOW_UP_SENT",
+        "REPLIED",
         "CONVERTED",
         "NOT_INTERESTED",
         "DO_NOT_CONTACT"
@@ -119,10 +123,19 @@ export function createCommercialRelationships(
             }
 
             const history = previousHistory ?? [];
-
+            // A new activity must not reset the clock to before a recorded contact/reply.
+            if (input.action === "FOLLOW_UP_SENT" || (lead.status === "REPLIED" && input.action === "REPLIED")) {
+                if (!["MANUAL", "FIRST_PARTY"].includes(lead.sourceType)) {
+                    throw new Error("INVALID_COMMERCIAL_TRANSITION");
+                }
+                const latest = latestCommercialActivity(existing).latest;
+                if (latest > 0 && occurredAt.getTime() <= latest) {
+                    throw new Error("INVALID_COMMERCIAL_DATE");
+                }
+            }
             const nextStatus =
                 input.action === "FOLLOW_UP_SENT"
-                    ? "CONTACTED"
+                    ? (lead.status === "REPLIED" ? "REPLIED" : "CONTACTED")
                     : input.action;
 
             const nextEvidence: Prisma.InputJsonObject = {
@@ -154,6 +167,10 @@ export function createCommercialRelationships(
                 : await tx.agentTask.updateMany({
                 where: {
                     leadId: lead.id,
+                    // Recording a send does not acknowledge an unreviewed inbox reply.
+                    ...(input.action === "FOLLOW_UP_SENT" ? {
+                        taskType: { not: "REVIEW_POSSIBLE_COMMERCIAL_REPLY" }
+                    } : {}),
                     status: {
                         in: ["PENDING", "RUNNING", "WAITING_REVIEW"]
                     }

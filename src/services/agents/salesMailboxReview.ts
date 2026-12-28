@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import { createHash } from "node:crypto";
 import { listBusinessInbox } from "../businessMailbox";
 import { createMailboxRecognition } from "./mailboxRecognition";
+import { isNewCommercialReply } from "./commercialActivity";
 
 export function createSalesMailboxReview(prisma: PrismaClient) {
 
@@ -106,64 +107,15 @@ export function createSalesMailboxReview(prisma: PrismaClient) {
 
                 if (
                     !lead ||
-                    !["CONTACTED", "FOLLOW_UP_DUE"]
-                        .includes(lead.status)
+                    !["CONTACTED", "FOLLOW_UP_DUE", "REPLIED"]
+                        .includes(lead.status) ||
+                    !["MANUAL", "FIRST_PARTY"].includes(lead.sourceType)
                 ) {
                     return false;
                 }
 
-                const evidence = lead.evidence;
-
-                if (
-                    !evidence ||
-                    typeof evidence !== "object" ||
-                    Array.isArray(evidence)
-                ) {
-                    return false;
-                }
-
-                const history = evidence.commercialHistory;
-
-                if (!Array.isArray(history)) {
-                    return false;
-                }
-
-                let latestContact = 0;
-
-                for (const event of history) {
-                    if (
-                        !event ||
-                        typeof event !== "object" ||
-                        Array.isArray(event)
-                    ) {
-                        continue;
-                    }
-
-                    if (
-                        event.action !== "CONTACTED" &&
-                        event.action !== "FOLLOW_UP_SENT"
-                    ) {
-                        continue;
-                    }
-
-                    if (typeof event.occurredAt !== "string") {
-                        continue;
-                    }
-
-                    const timestamp = Date.parse(event.occurredAt);
-
-                    if (Number.isFinite(timestamp)) {
-                        latestContact = Math.max(
-                            latestContact,
-                            timestamp
-                        );
-                    }
-                }
-
-                if (
-                    latestContact === 0 ||
-                    receivedAt <= latestContact
-                ) {
+                // Do not reopen old inbox messages after a manually recorded reply or new send.
+                if (!isNewCommercialReply(lead.evidence, receivedAt, Date.now())) {
                     return false;
                 }
 

@@ -60,6 +60,8 @@ async function otherOutgoing(tx: Tx, leadId: string, lastContactAt: string | nul
 
 async function shortlist(prisma: PrismaClient) {
     const selected: AgentLead[] = [];
+    const now = new Date();
+    const followup = { taskType: "REVIEW_COMMERCIAL_FOLLOW_UP", status: { in: ACTIVE_TASKS } };
     // Real replies first, then due follow-ups, then approved prospects, then remaining assessments.
     for (const stage of ["REPLY", "FOLLOW_UP_DUE", "READY_FOR_OUTREACH", "QUALIFICATION"]) {
         for (const priority of ["HIGH", "MEDIUM", "LOW"]) {
@@ -70,10 +72,13 @@ async function shortlist(prisma: PrismaClient) {
                     sourceType: { in: COMMERCIAL_SOURCES }, priority,
                     id: { notIn: selected.map(item => item.id) },
                     ...(stage === "REPLY" ? { OR: [
-                        { status: "REPLIED" },
-                        { status: { in: ["CONTACTED", "FOLLOW_UP_DUE"] }, tasks: { some: {
+                        { status: "REPLIED", tasks: { none: followup } },
+                        { status: { in: ["CONTACTED", "FOLLOW_UP_DUE", "REPLIED"] }, tasks: { some: {
                             taskType: "REVIEW_POSSIBLE_COMMERCIAL_REPLY", status: { in: ACTIVE_TASKS }
                         } } }
+                    ] } : stage === "FOLLOW_UP_DUE" ? { OR: [
+                        { status: "FOLLOW_UP_DUE" },
+                        { status: "REPLIED", tasks: { some: { ...followup, runAt: { lte: now } } } }
                     ] } : stage === "QUALIFICATION"
                         ? { status: { in: ["PENDING_REVIEW", "VERIFIED"] } }
                         : { status: stage })

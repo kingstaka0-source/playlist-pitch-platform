@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { ACTIVE_COMMERCIAL_TASKS, repliedReviewState } from "./commercialActivity";
 
 export function createSalesManager(prisma: PrismaClient) {
 
@@ -30,7 +31,17 @@ export function createSalesManager(prisma: PrismaClient) {
         } else if (lead.status === "FOLLOW_UP_DUE") {
             nextAction = "REVIEW_COMMERCIAL_FOLLOW_UP";
         } else if (lead.status === "REPLIED") {
-            nextAction = "REVIEW_COMMERCIAL_REPLY";
+            const tasks = await prisma.agentTask.findMany({
+                where: {
+                    leadId: lead.id,
+                    status: { in: ACTIVE_COMMERCIAL_TASKS },
+                    taskType: { in: ["REVIEW_COMMERCIAL_FOLLOW_UP", "REVIEW_POSSIBLE_COMMERCIAL_REPLY"] }
+                },
+                select: { taskType: true, status: true, runAt: true }
+            });
+            const state = repliedReviewState(tasks, new Date());
+            nextAction = state === "FOLLOW_UP" ? "REVIEW_COMMERCIAL_FOLLOW_UP"
+                : state === "WAIT_FOR_REPLY" ? "WAIT_FOR_REPLY" : "REVIEW_COMMERCIAL_REPLY";
         } else if (
             ["CONVERTED", "NOT_INTERESTED", "DO_NOT_CONTACT"]
                 .includes(lead.status)

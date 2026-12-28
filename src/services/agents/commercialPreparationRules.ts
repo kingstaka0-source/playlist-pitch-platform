@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { repliedReviewState } from "./commercialActivity";
 
 export const COMMERCIAL_SOURCES = ["MANUAL", "FIRST_PARTY"];
 export const ACTIVE_TASKS = ["PENDING", "RUNNING", "WAITING_REVIEW"];
@@ -58,16 +59,24 @@ export function prepareCommercialProposal(
     const history = outboundHistory(lead.evidence);
     const latestContact = history[history.length - 1];
     const lastContactAt = latestContact ? new Date(latestContact.date).toISOString() : null;
-    const common = { leadId: lead.id, name: lead.name, leadType: lead.leadType, priority: lead.priority, lastContactAt };
+    const common = { leadId: lead.id, name: lead.name, leadType: lead.leadType, priority: lead.priority, lastContactAt, reviewInInbox: replyPending };
     const blockers: string[] = [];
     let kind: "INITIAL" | "FOLLOW_UP" | "REVIEW_REPLY" | "QUALIFICATION";
     let subject: string | null = null;
     let body: string | null = null;
     let draftId: string | null = null;
 
-    if (replyPending || lead.status === "REPLIED") {
+    const repliedState = lead.status === "REPLIED" ? repliedReviewState(activeTasks, now) : null;
+    if (replyPending || repliedState === "REVIEW_REPLY") {
         return { ...common, kind: "REVIEW_REPLY" as const, subject, body, draftId,
             blockers: ["A recorded or possible reply needs founder review."], recipient: null };
+    }
+    if (repliedState === "WAIT_FOR_REPLY") return null;
+    if (repliedState === "FOLLOW_UP") {
+        // An existing interested relationship stays REPLIED; reminders are manual only.
+        return { ...common, kind: "FOLLOW_UP" as const, subject, body, draftId,
+            blockers: ["Follow-up due for an existing relationship. Review the conversation and record any actual contact manually."],
+            recipient: null };
     }
     if (lead.status === "CONTACTED") return null;
     if (lead.status === "PENDING_REVIEW" || lead.status === "VERIFIED") {

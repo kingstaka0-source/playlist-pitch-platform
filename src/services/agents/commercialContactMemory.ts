@@ -168,7 +168,8 @@ export function createCommercialContactMemory(prisma: PrismaClient) {
             lead,
             nextAction: [
                 "CONTACTED",
-                "FOLLOW_UP_DUE"
+                "FOLLOW_UP_DUE",
+                "REPLIED"
             ].includes(lead.status)
                 ? "REVIEW_POSSIBLE_COMMERCIAL_REPLY"
                 : "REVIEW_INCOMING_MESSAGE"

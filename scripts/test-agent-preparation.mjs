@@ -9,7 +9,7 @@ async function load(name) {
     return { ...(module.default || {}), ...module };
 }
 const { prepareCommercialProposal, isAgentPreparedDraft } = await load("commercialPreparationRules");
-const { prepareCommercialDrafts, assertPreparedDraftCurrent } = await load("commercialPreparation");
+const { prepareCommercialDrafts, assertPreparedDraftCurrent, getFounderPreparation } = await load("commercialPreparation");
 const { classifyCandidate } = await load("leadResearcher");
 
 const now = new Date();
@@ -81,7 +81,14 @@ function fake(leads=[lead]) {
             findMany: async ({where,take}) => leads.filter(l=>
                 where.sourceType.in.includes(l.sourceType) && l.priority===where.priority &&
                 !where.id.notIn.includes(l.id) &&
-                (where.OR ? l.status==="REPLIED" : typeof where.status==="string" ? l.status===where.status : where.status.in.includes(l.status))
+                (where.OR || [where]).some(branch => {
+                    const status = typeof branch.status === "string" ? l.status === branch.status : branch.status.in.includes(l.status);
+                    const match = filter => (tasks.get(l.id) || []).some(t =>
+                        t.taskType === filter.taskType && filter.status.in.includes(t.status) &&
+                        (!filter.runAt || t.runAt <= filter.runAt.lte));
+                    return status && (!branch.tasks?.some || match(branch.tasks.some)) &&
+                        (!branch.tasks?.none || !match(branch.tasks.none));
+                })
             ).slice(0,take),
             findUnique: async ({where}) => leads.find(l=>l.id===where.id) || null
         },
@@ -90,6 +97,7 @@ function fake(leads=[lead]) {
             findFirst: async ({where}) => where.lead ? (blocked?{id:"blocked"}:null) : (shared?{id:"shared"}:null)
         },
         agentTask: { findMany: async ({where}) => tasks.get(where.leadId)||[] },
+        agentRun: { findFirst: async () => null },
         businessEmailDraft: {
             findUnique: async ({where}) => drafts.get(where.id)||null,
             findFirst: async ({where}) => [...drafts.values()].find(d=>d.leadId===where.leadId && d.id!==where.id?.not &&
@@ -143,6 +151,24 @@ try {
         process.env.AGENT_COMMERCIAL_PREPARATION_ENABLED="false";
         assert.equal((await prepareCommercialDrafts(f.db,true)).draftsCreated,0);
         process.env.AGENT_COMMERCIAL_PREPARATION_ENABLED="true";
+    });
+    await check("waiting interested leads do not crowd out due reviews, and new inbox replies take priority", async () => {
+        const waiting = Array.from({length: 21}, (_,i) => ({...lead,id:"waiting-"+i,status:"REPLIED"}));
+        const dueLead = {...lead,id:"due-replied",status:"REPLIED"};
+        const newReply = {...lead,id:"new-reply",status:"REPLIED"};
+        const f = fake([...waiting,dueLead,newReply]);
+        const future = new Date(now.getTime()+86400000);
+        for (const l of [...waiting,newReply]) f.tasks.set(l.id,[{...task,runAt:future,status:"PENDING"}]);
+        f.tasks.get(newReply.id).push({...task,taskType:"REVIEW_POSSIBLE_COMMERCIAL_REPLY"});
+        const result = await getFounderPreparation(f.db);
+        assert.equal(result.items.length,2);
+        assert.equal(result.items[0].leadId,newReply.id);
+        assert.equal(result.items[0].kind,"REVIEW_REPLY");
+        assert.equal(result.items[0].reviewInInbox,true);
+        assert.equal(result.items[1].leadId,dueLead.id);
+        assert.equal(result.items[1].kind,"FOLLOW_UP");
+        assert.equal(result.items[1].body,null);
+        assert.equal((await prepareCommercialDrafts(f.db,true)).draftsCreated,0);
     });
     await check("maximum five new drafts per run", async () => {
         // Unique synthetic addresses for each relationship; otherOutgoing is keyed by lead.

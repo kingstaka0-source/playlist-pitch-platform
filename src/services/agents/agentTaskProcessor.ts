@@ -123,7 +123,7 @@ export function createAgentTaskProcessor(
                             action: "FOLLOW_UP_DUE",
                             note: "Scheduled follow-up requires manual review."
                         });
-                    } else if (lead.status !== "FOLLOW_UP_DUE") {
+                    } else if (!["FOLLOW_UP_DUE", "REPLIED"].includes(lead.status)) {
                         const cancelled = await prisma.agentTask.updateMany({
                             where: {
                                 id: task.id,
