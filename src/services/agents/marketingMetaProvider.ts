@@ -113,6 +113,28 @@ export function createMarketingMetaProvider(config: MetaConfig, deps: Dependenci
         if (receipt.id !== videoId) fail("META_UNVERIFIED_PUBLICATION");
         return {externalId:videoId,postUrl:link(receipt.permalink_url,"FACEBOOK"),publishedAt:date(published)};
     }
+    // Explicit recovery of an existing post: no upload, POST, or polling.
+    async function verifyExistingFacebookReel(videoId: string, expectedCaption: string, expectedBytes: number): Promise<Receipt> {
+        id(videoId);
+        const statusResponse = await get(videoId,"status");
+        const status = object(statusResponse.status);
+        const phase = object(status.publishing_phase);
+        const uploaded = object(status.uploading_phase);
+        if (statusResponse.id !== videoId || status.video_status !== "ready" ||
+            phase.publish_status !== "published" || !["complete","completed"].includes(String(phase.status)))
+            fail("REEL_RECHECK_UNCONFIRMED");
+        if (uploaded.bytes_transferred !== expectedBytes) fail("REEL_RECHECK_MISMATCH");
+        const receipt = await get(videoId,"id,from{id},description,permalink_url");
+        // A founder-provided URL is not sufficient evidence. Match the destination and the exact
+        // approved caption (including the unique per-revision campaign link).
+        const normalize = (value: string) => value.replace(/\r\n/g,"\n").trim();
+        if (receipt.id !== videoId || object(receipt.from).id !== config.pageId ||
+            typeof receipt.description !== "string" || normalize(receipt.description) !== normalize(expectedCaption))
+            fail("REEL_RECHECK_MISMATCH");
+        const postUrl = link(receipt.permalink_url,"FACEBOOK");
+        if (new URL(postUrl).pathname.replace(/\/$/,"") !== `/reel/${videoId}`) fail("REEL_RECHECK_MISMATCH");
+        return {externalId:videoId,postUrl,publishedAt:date(phase.publish_time)};
+    }
     async function instagram(input: Payload, aiGenerated: boolean) {
         const params:Record<string,string> = {caption:input.caption,...(aiGenerated ? {is_ai_generated:"true"} : {})};
         if (input.contentType === "IMAGE") {
@@ -144,5 +166,5 @@ export function createMarketingMetaProvider(config: MetaConfig, deps: Dependenci
         if (input.channel === "FACEBOOK") return input.contentType === "IMAGE" ? facebookImage(input) : facebookReel(input,aiGenerated);
         return instagram(input,aiGenerated);
     }
-    return {targets,publish,verifyTargets};
+    return {targets,publish,verifyTargets,verifyExistingFacebookReel};
 }

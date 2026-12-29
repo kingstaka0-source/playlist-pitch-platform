@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { socialReadiness } from "../socialCampaigns";
 import { createMarketingPublisher, matchesApprovedSocialPublishCopy, type MarketingPublishProvider } from "./marketingPublishing";
+import { createMarketingReelRecheck } from "./marketingReelRecheck";
 import { createMarketingMetaProvider, readMarketingMetaConfig, type MetaConfig } from "./marketingMetaProvider";
 
 type Payload = Parameters<MarketingPublishProvider["publish"]>[0];
@@ -108,6 +109,7 @@ export function createMarketingMetaRuntime(prisma: PrismaClient, assertDatabase:
     const gate=config ? createMetaApprovalGate(prisma,config,assertDatabase) : undefined;
     const provider=config && gate ? createMarketingMetaProvider(config,gate) : undefined;
     const active=provider ? createMarketingPublisher(prisma,provider,true) : disabled;
+    const recheck = config && provider ? createMarketingReelRecheck(prisma,config.pageId,provider.verifyExistingFacebookReel,assertDatabase) : undefined;
     let lastVerified=0;
     let refreshing:Promise<boolean>|undefined;
     let busy=false;
@@ -144,6 +146,10 @@ export function createMarketingMetaRuntime(prisma: PrismaClient, assertDatabase:
             const result=await active.approveAndQueue(id,founderId,raw);
             setImmediate(()=>{void pump();});
             return result;
+        },
+        recheckFacebookReel:async(draftId:string,jobId:string,founderId:string,raw:unknown)=>{
+            if (!enabled() || !recheck) return fail("SOCIAL_PUBLISH_DISABLED");
+            return recheck(draftId,jobId,founderId,raw);
         },
         getImage:async(jobId:string,expiry:string,signature:string)=>{
             if(!gate) return fail("META_IMAGE_NOT_FOUND");

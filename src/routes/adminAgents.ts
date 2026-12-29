@@ -999,6 +999,25 @@ router.post("/agents/marketing/drafts/:id/approve-and-publish", async (req,res) 
     }
 });
 
+// Founder-only verification of an already published Facebook Reel. Never resend.
+router.post("/agents/marketing/drafts/:id/social-jobs/:jobId/recheck", async (req,res) => {
+    res.setHeader("Cache-Control","private, no-store");
+    if (!hasMarketingFounderAccess(res)) return res.status(403).json({error:"FOUNDER_ACCESS_REQUIRED"});
+    try {
+        const result = await marketingPublisher.recheckFacebookReel(req.params.id,req.params.jobId,res.locals.adminUserId,req.body);
+        return res.json({ok:true,...result});
+    } catch (error) {
+        const code = error instanceof Error ? error.message : "";
+        if (code === "INVALID_REEL_RECHECK_INPUT") return res.status(400).json({error:code});
+        if (["REEL_RECHECK_NOT_ELIGIBLE","REEL_RECHECK_ALREADY_RECORDED","REEL_RECHECK_UNCONFIRMED","REEL_RECHECK_MISMATCH","SOCIAL_PUBLISH_DISABLED"].includes(code))
+            return res.status(409).json({error:code});
+        if (typeof error === "object" && error !== null && "code" in error && ["P2002","P2034"].includes(String(error.code)))
+            return res.status(409).json({error:"REEL_RECHECK_NOT_ELIGIBLE"});
+        // No provider error payload, token, or sensitive query data leaves this route.
+        return res.status(503).json({error:"REEL_RECHECK_UNAVAILABLE"});
+    }
+});
+
 router.post("/agents/marketing/drafts/:id/edit", async (req, res) => {
 
     if (!hasMarketingFounderAccess(res)) {
