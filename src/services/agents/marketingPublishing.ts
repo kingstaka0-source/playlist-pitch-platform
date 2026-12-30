@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { createHash } from "node:crypto";
+import { readMetaDiagnostic, type MetaDiagnostic } from "./marketingMetaDiagnostics";
 import { canonicalPostUrl, socialReadiness } from "../socialCampaigns";
 
 export const SOCIAL_CHANNELS = ["FACEBOOK", "INSTAGRAM"] as const;
@@ -16,11 +17,11 @@ type Receipt = { externalId: string; postUrl: string; publishedAt: Date };
  */
 export interface MarketingPublishProvider {
     targets: Record<SocialChannel, { accountId: string; label: string }>;
-    publish(input: ApprovedPayload): Promise<Receipt>;
+    publish(input: ApprovedPayload, checkpoint?: (diagnostic: MetaDiagnostic) => Promise<void>): Promise<Receipt>;
 }
 const publicJobSelect = {
     id: true, draftId: true, channel: true, status: true, postUrl: true,
-    errorCode: true, createdAt: true, processingAt: true, publishedAt: true
+    errorCode: true, providerDiagnostics: true, createdAt: true, processingAt: true, publishedAt: true
 } as const;
 const assetSelect = { key:true, audience:true, contentType:true, mimeType:true, byteLength:true,
     rightsConfirmedAt:true, revokedAt:true, storageReleasedAt:true, sha256:true } as const;
@@ -68,9 +69,10 @@ export function createMarketingPublisher(prisma:PrismaClient, provider?:Marketin
         return provider;
     }
     async function listJobs(draftIds:string[]) {
-        return draftIds.length ? prisma.marketingSocialPublishJob.findMany({
+        const jobs = draftIds.length ? await prisma.marketingSocialPublishJob.findMany({
             where:{draftId:{in:draftIds}},select:publicJobSelect,orderBy:{channel:"asc"}
         }) : [];
+        return jobs.map(job=>({...job,providerDiagnostics:readMetaDiagnostic(job.providerDiagnostics)??null}));
     }
     async function approveAndQueue(id:string, founderId:string, raw:unknown, now=new Date()) {
         const adapter=requireProvider();
@@ -138,7 +140,12 @@ export function createMarketingPublisher(prisma:PrismaClient, provider?:Marketin
             if(content.length!==asset.byteLength || createHash("sha256").update(content).digest("hex")!==claim.assetSha256) fail("PRECONDITION_FAILED");
             errorCode="PROVIDER_OUTCOME_UNKNOWN";
             const receipt=await adapter.publish({channel,accountId:claim.accountId,caption:claim.caption,content,
-                mimeType:asset.mimeType,contentType:draft.contentType,jobId:claim.id});
+                mimeType:asset.mimeType,contentType:draft.contentType,jobId:claim.id}, async diagnostic => {
+                    const safe=readMetaDiagnostic(diagnostic);
+                    if(!safe)fail("META_DIAGNOSTIC_INVALID");
+                    const updated=await prisma.marketingSocialPublishJob.updateMany({where:{id:claim.id,status:"PROCESSING"},data:{providerDiagnostics:safe}});
+                    if(updated.count!==1)fail("META_DIAGNOSTIC_STATE_CONFLICT");
+                });
             if(!safeExternalId(receipt.externalId) || !(receipt.publishedAt instanceof Date) ||
                 !Number.isFinite(receipt.publishedAt.getTime()) || !draft.approvedAt ||
                 receipt.publishedAt<draft.approvedAt || receipt.publishedAt.getTime()>Date.now()+60_000) fail("INVALID_PROVIDER_RECEIPT");

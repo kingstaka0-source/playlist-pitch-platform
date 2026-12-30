@@ -1,4 +1,5 @@
 import type { MarketingPublishProvider } from "./marketingPublishing";
+import { diagnosticFailure, MetaRequestError, readMetaDiagnostic, type MetaDiagnostic, type MetaPhase } from "./marketingMetaDiagnostics";
 
 type Payload = Parameters<MarketingPublishProvider["publish"]>[0];
 type Receipt = Awaited<ReturnType<MarketingPublishProvider["publish"]>>;
@@ -56,10 +57,14 @@ export function createMarketingMetaProvider(config: MetaConfig, deps: Dependenci
             if (parsed.protocol !== "https:" || !["graph.facebook.com", "rupload.facebook.com"].includes(parsed.hostname) || parsed.username || parsed.password || parsed.port) fail("META_HOST_INVALID");
             const response = await fetcher(url, {method, body, redirect: "error", signal: AbortSignal.timeout(binary ? 90_000 : 25_000),
                 headers: { Authorization: `${binary ? "OAuth" : "Bearer"} ${config.token}`, ...headers }});
-            const json = object(await response.json());
-            if (!response.ok || json.error || json.debug_info) fail("META_REQUEST_FAILED");
+            let json:MetaObject;
+            try { json=object(await response.json()); } catch { throw new MetaRequestError(response.status); }
+            if (!response.ok || json.error || json.debug_info) {
+                const err=object(json.error);
+                throw new MetaRequestError(response.status,err.code,err.error_subcode);
+            }
             return json;
-        } catch { return fail("META_REQUEST_FAILED"); }
+        } catch (error) { throw error instanceof MetaRequestError ? error : new MetaRequestError(); }
     }
     function get(path: string, fields: string) { return request(`${graph}/${path}?${new URLSearchParams({fields})}`, "GET"); }
     function post(path: string, params: Record<string, string>) { return request(`${graph}/${path}`, "POST", new URLSearchParams(params)); }
@@ -80,26 +85,34 @@ export function createMarketingMetaProvider(config: MetaConfig, deps: Dependenci
             {"Content-Type":"application/octet-stream", offset:"0", file_size:String(input.content.length)}, true);
         if (ack.success !== true) fail("META_UPLOAD_FAILED");
     }
-    async function facebookImage(input: Payload) {
+    type Step = (phase:MetaPhase, patch?:Partial<MetaDiagnostic>)=>Promise<void>;
+    async function facebookImage(input: Payload, step:Step) {
         await deps.assertApproved(input);
         const form = new FormData();
         form.set("published", "true"); form.set("caption", input.caption);
         form.set("source", new Blob([new Uint8Array(input.content)], {type:"image/png"}), "tunereach.png");
+        await step("PUBLISH_MEDIA");
         const photo = await request(`${graph}/${config.pageId}/photos`, "POST", form);
+        await step("VERIFY_RECEIPT",typeof photo.id==="string"&&idPattern.test(photo.id)?{uploadId:photo.id}:{});
         const externalId = photo.post_id ? postId(photo.post_id) : postId((await get(id(photo.id), "page_story_id")).page_story_id);
+        await step("VERIFY_RECEIPT",{mediaId:externalId});
         if (!externalId.startsWith(`${config.pageId}_`)) fail("META_DESTINATION_MISMATCH");
         const receipt = await get(externalId, "id,from{id},is_published,permalink_url,created_time");
         if (receipt.id !== externalId || object(receipt.from).id !== config.pageId || receipt.is_published !== true) fail("META_UNVERIFIED_PUBLICATION");
         return {externalId, postUrl:link(receipt.permalink_url,"FACEBOOK"), publishedAt:date(receipt.created_time)};
     }
-    async function facebookReel(input: Payload, aiGenerated: boolean) {
+    async function facebookReel(input: Payload, aiGenerated: boolean, step:Step) {
+        await step("CREATE_CONTAINER");
         const start = await post(`${config.pageId}/video_reels`, {upload_phase:"start"});
         const videoId = id(start.video_id);
+        await step("UPLOAD_MEDIA",{uploadId:videoId});
         // Construct the upload URL ourselves; do not follow a response-provided URL.
         await binaryUpload(`video-upload/${API_VERSION}/${videoId}`, input);
         await deps.assertApproved(input);
+        await step("PUBLISH_MEDIA");
         const result = await post(`${config.pageId}/video_reels`, {upload_phase:"finish",video_id:videoId,video_state:"PUBLISHED",description:input.caption,...(aiGenerated ? {is_ai_generated:"true"} : {})});
         if (result.success !== true) fail("META_PUBLISH_FAILED");
+        await step("PROCESS_MEDIA");
         let published: unknown;
         await poll(async () => {
             const status=object((await get(videoId,"status")).status);
@@ -109,6 +122,7 @@ export function createMarketingMetaProvider(config: MetaConfig, deps: Dependenci
             published=phase.publish_time;
             return true;
         });
+        await step("VERIFY_RECEIPT",{mediaId:videoId});
         const receipt=await get(videoId,"id,permalink_url");
         if (receipt.id !== videoId) fail("META_UNVERIFIED_PUBLICATION");
         return {externalId:videoId,postUrl:link(receipt.permalink_url,"FACEBOOK"),publishedAt:date(published)};
@@ -135,7 +149,8 @@ export function createMarketingMetaProvider(config: MetaConfig, deps: Dependenci
         if (new URL(postUrl).pathname.replace(/\/$/,"") !== `/reel/${videoId}`) fail("REEL_RECHECK_MISMATCH");
         return {externalId:videoId,postUrl,publishedAt:date(phase.publish_time)};
     }
-    async function instagram(input: Payload, aiGenerated: boolean) {
+    async function instagram(input: Payload, aiGenerated: boolean, step:Step) {
+        await step("CREATE_CONTAINER");
         const params:Record<string,string> = {caption:input.caption,...(aiGenerated ? {is_ai_generated:"true"} : {})};
         if (input.contentType === "IMAGE") {
             const u=new URL(await deps.imageUrl(input));
@@ -143,28 +158,61 @@ export function createMarketingMetaProvider(config: MetaConfig, deps: Dependenci
             params.image_url=u.toString();
         } else { params.media_type="REELS"; params.upload_type="resumable"; }
         const containerId=id((await post(`${config.instagramId}/media`,params)).id);
+        await step(input.contentType==="SHORT_VIDEO"?"UPLOAD_MEDIA":"PROCESS_MEDIA",{uploadId:containerId});
         if (input.contentType === "SHORT_VIDEO") await binaryUpload(`ig-api-upload/${API_VERSION}/${containerId}`,input);
+        await step("PROCESS_MEDIA");
         await poll(async () => {
             const status=(await get(containerId,"status_code")).status_code;
+            const checkpoint=readMetaDiagnostic({phase:"PROCESS_MEDIA",containerStatus:status});
+            if(checkpoint?.containerStatus) await step("PROCESS_MEDIA",{containerStatus:checkpoint.containerStatus});
             if (status === "FINISHED") return true;
             if (status !== "IN_PROGRESS") fail("META_CONTAINER_UNAVAILABLE");
             return false;
         });
         // A revocation / approval change during asynchronous processing blocks publication.
         await deps.assertApproved(input);
+        await step("PUBLISH_MEDIA");
         const mediaId=id((await post(`${config.instagramId}/media_publish`,{creation_id:containerId})).id);
+        await step("VERIFY_RECEIPT",{mediaId});
         const receipt=await get(mediaId,"id,permalink,timestamp,media_type,media_product_type");
         if (receipt.id !== mediaId || (input.contentType === "IMAGE" ? receipt.media_type !== "IMAGE" : receipt.media_product_type !== "REELS")) fail("META_UNVERIFIED_PUBLICATION");
         return {externalId:mediaId,postUrl:link(receipt.permalink,"INSTAGRAM"),publishedAt:date(receipt.timestamp)};
     }
-    async function publish(input: Payload): Promise<Receipt> {
-        if (!Object.prototype.hasOwnProperty.call(targets,input.channel) || input.accountId !== targets[input.channel].accountId || !validJobId.test(input.jobId) ||
-            !Buffer.isBuffer(input.content) || input.content.length < 16 || input.content.length > 10*1024*1024 || !input.caption.trim() || input.caption.length > 2200 ||
-            !(input.contentType === "IMAGE" ? input.mimeType === "image/png" : input.contentType === "SHORT_VIDEO" && input.mimeType === "video/mp4")) fail("META_INVALID_PAYLOAD");
+    // The media ID is captured from the response to the pinned account's own publish request.
+    // No caller-supplied media ID, no media_publish retry, no guessing by shared bio link.
+    async function verifyExistingInstagramMedia(mediaId:string, expectedCaption:string, contentType:string):Promise<Receipt> {
+        id(mediaId);
         await verifyTargets();
-        const {aiGenerated}=await deps.assertApproved(input);
-        if (input.channel === "FACEBOOK") return input.contentType === "IMAGE" ? facebookImage(input) : facebookReel(input,aiGenerated);
-        return instagram(input,aiGenerated);
+        const receipt=await get(mediaId,"id,caption,permalink,timestamp,media_type,media_product_type");
+        const normalize=(text:string)=>text.replace(/\r\n/g,"\n").trim();
+        if(receipt.id!==mediaId||typeof receipt.caption!=="string"||normalize(receipt.caption)!==normalize(expectedCaption)||
+            (contentType==="IMAGE"?receipt.media_type!=="IMAGE"||receipt.media_product_type!=="FEED":
+                contentType!=="SHORT_VIDEO"||receipt.media_type!=="VIDEO"||receipt.media_product_type!=="REELS"))fail("IG_RECHECK_MISMATCH");
+        const postUrl=link(receipt.permalink,"INSTAGRAM");
+        if(!(contentType==="IMAGE"?/^\/p\/[A-Za-z0-9_-]+\/?$/:/^\/reel\/[A-Za-z0-9_-]+\/?$/).test(new URL(postUrl).pathname))fail("IG_RECHECK_MISMATCH");
+        return {externalId:mediaId,postUrl,publishedAt:date(receipt.timestamp)};
     }
-    return {targets,publish,verifyTargets,verifyExistingFacebookReel};
+    async function publish(input: Payload, checkpoint?: (diagnostic:MetaDiagnostic)=>Promise<void>):Promise<Receipt> {
+        let diagnostic:MetaDiagnostic={phase:"VERIFY_TARGET"};
+        const step:Step=async(phase,patch={})=>{
+            diagnostic={...diagnostic,...patch,phase};
+            if(checkpoint)await checkpoint(diagnostic);
+        };
+        try {
+            await step("VERIFY_TARGET");
+            if (!Object.prototype.hasOwnProperty.call(targets,input.channel) || input.accountId !== targets[input.channel].accountId || !validJobId.test(input.jobId) ||
+                !Buffer.isBuffer(input.content) || input.content.length < 16 || input.content.length > 10*1024*1024 || !input.caption.trim() || input.caption.length > 2200 ||
+                !(input.contentType === "IMAGE" ? input.mimeType === "image/png" : input.contentType === "SHORT_VIDEO" && input.mimeType === "video/mp4")) fail("META_INVALID_PAYLOAD");
+            await verifyTargets();
+            await step("CHECK_APPROVAL");
+            const {aiGenerated}=await deps.assertApproved(input);
+            const receipt=input.channel==="FACEBOOK"?(input.contentType==="IMAGE"?await facebookImage(input,step):await facebookReel(input,aiGenerated,step)):await instagram(input,aiGenerated,step);
+            await step("RECEIPT_VERIFIED",{mediaId:receipt.externalId});
+            return receipt;
+        } catch(error) {
+            if(checkpoint)await checkpoint({...diagnostic,...diagnosticFailure(error)});
+            throw error;
+        }
+    }
+    return {targets,publish,verifyTargets,verifyExistingFacebookReel,verifyExistingInstagramMedia};
 }

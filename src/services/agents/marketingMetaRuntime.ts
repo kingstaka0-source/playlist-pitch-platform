@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { socialReadiness } from "../socialCampaigns";
 import { createMarketingPublisher, matchesApprovedSocialPublishCopy, type MarketingPublishProvider } from "./marketingPublishing";
+import { createMarketingInstagramRecheck } from "./marketingInstagramRecheck";
 import { createMarketingReelRecheck } from "./marketingReelRecheck";
 import { createMarketingMetaProvider, readMarketingMetaConfig, type MetaConfig } from "./marketingMetaProvider";
 
@@ -110,6 +111,7 @@ export function createMarketingMetaRuntime(prisma: PrismaClient, assertDatabase:
     const provider=config && gate ? createMarketingMetaProvider(config,gate) : undefined;
     const active=provider ? createMarketingPublisher(prisma,provider,true) : disabled;
     const recheck = config && provider ? createMarketingReelRecheck(prisma,config.pageId,provider.verifyExistingFacebookReel,assertDatabase) : undefined;
+    const instagramRecheck = config && provider ? createMarketingInstagramRecheck(prisma,config.instagramId,provider.verifyExistingInstagramMedia,assertDatabase) : undefined;
     let lastVerified=0;
     let refreshing:Promise<boolean>|undefined;
     let busy=false;
@@ -150,6 +152,10 @@ export function createMarketingMetaRuntime(prisma: PrismaClient, assertDatabase:
         recheckFacebookReel:async(draftId:string,jobId:string,founderId:string,raw:unknown)=>{
             if (!enabled() || !recheck) return fail("SOCIAL_PUBLISH_DISABLED");
             return recheck(draftId,jobId,founderId,raw);
+        },
+        recheckInstagram:async(draftId:string,jobId:string,founderId:string,raw:unknown)=>{
+            if(!enabled()||!instagramRecheck)return fail("SOCIAL_PUBLISH_DISABLED");
+            return instagramRecheck(draftId,jobId,founderId,raw);
         },
         getImage:async(jobId:string,expiry:string,signature:string)=>{
             if(!gate) return fail("META_IMAGE_NOT_FOUND");

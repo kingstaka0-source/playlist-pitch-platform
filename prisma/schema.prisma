@@ -675,6 +675,7 @@ model MarketingSocialPublishJob {
   externalId       String?
   postUrl          String?
   errorCode        String?
+  providerDiagnostics Json?
 
   @@unique([draftId, channel])
   @@index([status, createdAt])

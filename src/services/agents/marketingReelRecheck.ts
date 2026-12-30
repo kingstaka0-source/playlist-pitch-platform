@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { campaignUrl, canonicalPostUrl } from "../socialCampaigns";
+import { readMetaDiagnostic } from "./marketingMetaDiagnostics";
 import { matchesApprovedSocialPublishCopy } from "./marketingPublishing";
 
 type ReelReceipt = { externalId: string; postUrl: string; publishedAt: Date };
@@ -24,6 +25,8 @@ export function createMarketingReelRecheck(prisma: PrismaClient, pageId: string,
             job.errorCode !== "PROVIDER_OUTCOME_UNKNOWN" || job.sourceRevision !== revision || job.approvedBy !== founderId ||
             job.accountId !== pageId || !job.processingAt || (job.externalId && job.externalId !== videoId) ||
             job.postUrl || job.publishedAt) return fail("REEL_RECHECK_NOT_ELIGIBLE");
+        const capturedId=readMetaDiagnostic(job.providerDiagnostics)?.uploadId;
+        if(capturedId&&capturedId!==videoId)return fail("REEL_RECHECK_MISMATCH");
         const draft = await db.marketingDraft.findUnique({where:{id:draftId}});
         if (!draft || draft.status !== "APPROVED" || draft.contentType !== "SHORT_VIDEO" || draft.revision !== revision ||
             !draft.approvedAt || draft.reviewedBy !== founderId || draft.assetKey !== job.assetKey ||

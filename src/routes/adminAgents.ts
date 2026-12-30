@@ -1018,6 +1018,24 @@ router.post("/agents/marketing/drafts/:id/social-jobs/:jobId/recheck", async (re
     }
 });
 
+// Read-only at Meta. Reconcile only the media ID returned by this job's own publish request.
+router.post("/agents/marketing/drafts/:id/social-jobs/:jobId/recheck-instagram", async (req,res) => {
+    res.setHeader("Cache-Control","private, no-store");
+    if (!hasMarketingFounderAccess(res)) return res.status(403).json({error:"FOUNDER_ACCESS_REQUIRED"});
+    try {
+        const result=await marketingPublisher.recheckInstagram(req.params.id,req.params.jobId,res.locals.adminUserId,req.body);
+        return res.json({ok:true,...result});
+    } catch(error) {
+        const code=error instanceof Error?error.message:"";
+        if(code==="IG_RECHECK_INVALID_INPUT")return res.status(400).json({error:code});
+        if(["IG_RECHECK_NOT_ELIGIBLE","IG_RECHECK_ID_REQUIRED","IG_RECHECK_ALREADY_RECORDED","IG_RECHECK_MISMATCH","SOCIAL_PUBLISH_DISABLED"].includes(code))
+            return res.status(409).json({error:code});
+        if(typeof error==="object"&&error!==null&&"code" in error&&["P2002","P2034"].includes(String(error.code)))
+            return res.status(409).json({error:"IG_RECHECK_NOT_ELIGIBLE"});
+        return res.status(503).json({error:"IG_RECHECK_UNAVAILABLE"});
+    }
+});
+
 router.post("/agents/marketing/drafts/:id/edit", async (req, res) => {
 
     if (!hasMarketingFounderAccess(res)) {
